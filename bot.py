@@ -9,6 +9,7 @@ from urllib.parse import urljoin
 import feedparser
 import requests
 from bs4 import BeautifulSoup
+from googlenewsdecoder import new_decoderv1
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 BOT_TOKEN = "9150677587:AAH12J9aSPMR6HmZN2P2wBzT67TxXwoBz28"
@@ -19,19 +20,20 @@ HISTORIAL = "enviadas.json"
 FUENTE_PATH = "Anton-Regular.ttf"
 
 FEEDS = [
-    ("Google News 1h", "https://news.google.com/rss/search?q=Chile+when:1h&hl=es-419&gl=CL&ceid=CL:es-419"),
-    ("Google News CL", "https://news.google.com/rss?hl=es-419&gl=CL&ceid=CL:es-419"),
+    # Medios directos primero (entregan foto HD y texto completo al instante)
     ("Cooperativa", "https://www.cooperativa.cl/noticias/site/tax/port/all/rss____1.xml"),
     ("BioBioChile", "https://www.biobiochile.cl/lista/categorias/nacional/rss"),
     ("T13", "https://www.t13.cl/rss/nacional"),
     ("24Horas TVN", "https://www.24horas.cl/rss/nacional.xml"),
     ("ADN Radio", "https://www.adnradio.cl/feed/"),
     ("La Tercera", "https://www.latercera.com/arc/outboundfeeds/rss/?outputType=xml"),
-    ("El Mostrador", "https://www.elmostrador.cl/destacado/feed/"),
     ("CNN Chile", "https://www.cnnchile.com/feed/"),
+    ("El Mostrador", "https://www.elmostrador.cl/destacado/feed/"),
+    # Google News (ahora decodificado hacia el medio real)
+    ("Google News 1h", "https://news.google.com/rss/search?q=Chile+when:1h&hl=es-419&gl=CL&ceid=CL:es-419"),
+    ("EMOL", "https://news.google.com/rss/search?q=site:emol.com+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
     ("Meganoticias", "https://news.google.com/rss/search?q=site:meganoticias.cl+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
     ("CHV Noticias", "https://news.google.com/rss/search?q=site:chvnoticias.cl+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
-    ("EMOL", "https://news.google.com/rss/search?q=site:emol.com+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
 ]
 
 HEADERS = {
@@ -40,7 +42,7 @@ HEADERS = {
 }
 
 PALABRAS_LOGO_O_BASURA = (
-    "logo", "favicon", "avatar", "icon", "sprite", "banner", "default", "placeholder", "revuelvo"
+    "logo", "favicon", "avatar", "icon", "sprite", "banner", "default", "placeholder", "revuelvo", "google"
 )
 
 
@@ -57,6 +59,18 @@ def cargar_historial():
 def guardar_historial(datos):
     with open(HISTORIAL, "w", encoding="utf-8") as f:
         json.dump(list(datos)[-500:], f, indent=2)
+
+
+def resolver_url_real(url):
+    """Convierte enlaces cifrados de Google News en la URL real del medio."""
+    if "news.google.com" in url:
+        try:
+            decodificado = new_decoderv1(url, interval=1)
+            if decodificado.get("status") and decodificado.get("decoded_url"):
+                return decodificado["decoded_url"]
+        except Exception as e:
+            print(f"No se pudo decodificar Google News URL: {e}")
+    return url
 
 
 def limpiar_titulo(titulo):
@@ -82,7 +96,7 @@ def descargar_imagen_valida(img_url, base_url=""):
         img = Image.open(io.BytesIO(resp.content))
         img.load()
         w, h = img.size
-        if w < 400 or h < 250:
+        if w < 450 or h < 260:
             return None
         return img.convert("RGB")
     except Exception:
@@ -90,74 +104,60 @@ def descargar_imagen_valida(img_url, base_url=""):
 
 
 def extraer_datos_articulo(url):
+    """Extrae la foto principal real (og:image / portada) y el cuerpo completo de la noticia."""
     texto_articulo = ""
     img_articulo = None
 
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=12, allow_redirects=True)
+        resp = requests.get(url, headers=HEADERS, timeout=14, allow_redirects=True)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
 
-        parrafos = []
-        for p in soup.find_all("p"):
-            txt = re.sub(r"\s+", " ", p.get_text(" ", strip=True))
-            if len(txt) >= 55 and not any(
-                x in txt.lower() for x in ("cookies", "suscríbete", "compartir", "publicidad", "derechos reservados")
-            ):
-                parrafos.append(txt)
-        texto_articulo = " ".join(parrafos[:5])[:1600]
-
-        contenedores = soup.find_all(["article", "main"]) or [soup]
-        for cont in contenedores:
-            for img_tag in cont.find_all("img"):
-                candidata = (
-                    img_tag.get("data-src")
-                    or img_tag.get("data-lazy-src")
-                    or img_tag.get("src")
-                )
-                foto = descargar_imagen_valida(candidata, resp.url)
+        # 1. Foto principal: en medios chilenos og:image / twitter:image es casi siempre la foto editorial de la nota
+        for selector in [
+            ("meta", {"property": "og:image"}),
+            ("meta", {"name": "twitter:image"}),
+            ("meta", {"property": "og:image:secure_url"}),
+        ]:
+            tag = soup.find(*selector)
+            if tag and tag.get("content"):
+                foto = descargar_imagen_valida(tag["content"], resp.url)
                 if foto:
                     img_articulo = foto
                     break
-            if img_articulo:
-                break
 
+        # Respaldo: primera imagen grande dentro del artículo
         if not img_articulo:
-            og = soup.find("meta", property="og:image") or soup.find("meta", attrs={"name": "twitter:image"})
-            if og and og.get("content"):
-                img_articulo = descargar_imagen_valida(og["content"], resp.url)
+            contenedores = soup.find_all(["article", "main"]) or [soup]
+            for cont in contenedores:
+                for img_tag in cont.find_all("img"):
+                    candidata = (
+                        img_tag.get("data-src")
+                        or img_tag.get("data-lazy-src")
+                        or img_tag.get("src")
+                    )
+                    foto = descargar_imagen_valida(candidata, resp.url)
+                    if foto:
+                        img_articulo = foto
+                        break
+                if img_articulo:
+                    break
+
+        # 2. Cuerpo completo de la noticia (primeros 8 párrafos reales)
+        parrafos = []
+        for p in soup.find_all("p"):
+            txt = re.sub(r"\s+", " ", p.get_text(" ", strip=True))
+            if len(txt) >= 50 and not any(
+                x in txt.lower()
+                for x in ("cookies", "suscríbete", "compartir", "publicidad", "derechos reservados", "lee también", "revisa también")
+            ):
+                parrafos.append(txt)
+        texto_articulo = "\n".join(parrafos[:8])[:2800]
 
     except Exception as e:
         print(f"Error leyendo artículo {url}: {e}")
 
     return img_articulo, texto_articulo
-
-
-def buscar_imagen_por_titular(titular):
-    palabras_clave = " ".join(limpiar_titulo(titular).split()[:7])
-    try:
-        resp = requests.get(
-            "https://duckduckgo.com/",
-            params={"q": f"{palabras_clave} chile", "iax": "images", "ia": "images"},
-            headers=HEADERS,
-            timeout=10,
-        )
-        vqd_match = re.search(r"vqd=['\"]([^'\"]+)['\"]", resp.text)
-        if vqd_match:
-            img_api = requests.get(
-                "https://duckduckgo.com/i.js",
-                params={"l": "es-es", "o": "json", "q": f"{palabras_clave} chile", "vqd": vqd_match.group(1)},
-                headers=HEADERS,
-                timeout=10,
-            )
-            for item in img_api.json().get("results", [])[:8]:
-                foto = descargar_imagen_valida(item.get("image"))
-                if foto:
-                    return foto
-    except Exception as e:
-        print(f"Búsqueda de imagen alternativa sin éxito: {e}")
-
-    return Image.new("RGB", (1080, 960), (30, 32, 38))
 
 
 def cargar_fuente(tamano):
@@ -182,6 +182,7 @@ def generar_post_imagen(foto_noticia, titulo):
     )
     canvas.paste(foto_ajustada, (0, 0))
 
+    # Badge REVUELVO arriba al centro
     font_logo = cargar_fuente(34)
     logo_txt = "REVUELVO"
     bbox_logo = draw.textbbox((0, 0), logo_txt, font=font_logo)
@@ -203,6 +204,7 @@ def generar_post_imagen(foto_noticia, titulo):
     )
     draw.text((box_x + pad_x, box_y + pad_y - 4), logo_txt, font=font_logo, fill="#FFFFFF")
 
+    # Franja amarilla inferior con titular en negro
     draw.rectangle([0, ALTO_FOTO, ANCHO, ALTO], fill="#FFE600")
 
     texto_mayus = limpiar_titulo(titulo).upper()
@@ -239,6 +241,7 @@ def generar_post_imagen(foto_noticia, titulo):
 
 
 def parafrasear_para_redes(titular_limpio, texto_articulo):
+    """Redacta un post completo, informativo y atrapante para IG/FB basado en los datos reales de la nota."""
     contexto = texto_articulo.strip() or titular_limpio
 
     if API_KEY_NOTICIAS:
@@ -250,51 +253,45 @@ def parafrasear_para_redes(titular_limpio, texto_articulo):
                     "Content-Type": "application/json",
                 },
                 json={
-                    "model": "llama-3.1-8b-instant",
-                    "temperature": 0.6,
+                    "model": "llama-3.3-70b-versatile",
+                    "temperature": 0.65,
                     "messages": [
                         {
                             "role": "system",
                             "content": (
-                                "Eres redactor de noticias en español de Chile para Instagram y Facebook (cuenta Revuelvo). "
-                                "Tu tarea es parafrasear y resumir la noticia entregada con palabras propias, sin copiar frases literales largas "
-                                "ni incluir enlaces ni nombres de otros medios. Escribe 1 párrafo informativo y claro de 3 a 4 líneas, "
-                                "seguido de una pregunta breve para comentar y 4 hashtags relevantes de Chile."
+                                "Eres editor jefe de redes sociales para un medio noticioso chileno en Instagram y Facebook (Revuelvo). "
+                                "Redacta el texto completo de la publicación parafraseando la noticia con palabras propias, tono periodístico ágil, "
+                                "cercano e informativo. Incluye todos los datos clave que aparezcan en el texto (cifras, precios, fechas, comunas, "
+                                "autoridades o consecuencias). Prohibido mencionar otros medios o poner enlaces.\n\n"
+                                "Estructura obligatoria:\n"
+                                "1) Línea inicial con emoji + gancho informativo potente (1 oración).\n"
+                                "2) Cuerpo de 2 párrafos cortos con el desarrollo y los datos concretos de la noticia.\n"
+                                "3) Pregunta directa para generar debate en los comentarios.\n"
+                                "4) 4 hashtags relevantes de Chile (#Chile #NoticiasChile ...)."
                             ),
                         },
                         {
                             "role": "user",
-                            "content": f"Titular de referencia: {titular_limpio}\n\nContenido de la noticia:\n{contexto}",
+                            "content": f"Titular: {titular_limpio}\n\nTexto completo de la noticia:\n{contexto}",
                         },
                     ],
                 },
-                timeout=20,
+                timeout=25,
             )
             resp.raise_for_status()
             contenido = resp.json()["choices"][0]["message"]["content"].strip()
             if contenido:
-                return contenido[:850]
+                return contenido[:930]
         except Exception as e:
-            print(f"Fallback parafraseo local por error en API: {e}")
+            print(f"Error en API parafraseo: {e}")
 
-    oraciones = [s.strip() for s in re.split(r"(?<=[.!?])\s+", contexto) if len(s.strip()) > 30]
-    resumen_base = " ".join(oraciones[:2]) if oraciones else titular_limpio
-    reemplazos = {
-        "informó que": "dio a conocer que",
-        "aseguró que": "sostuvo que",
-        "señaló que": "indicó que",
-        "anunció que": "confirmó que",
-        "el gobierno": "las autoridades",
-        "en chile": "en el país",
-    }
-    parafraseo = resumen_base
-    for orig, nuevo in reemplazos.items():
-        parafraseo = re.sub(rf"\b{re.escape(orig)}\b", nuevo, parafraseo, flags=re.IGNORECASE)
-
+    oraciones = [s.strip() for s in re.split(r"(?<=[.!?])\s+", contexto) if len(s.strip()) > 35]
+    cuerpo = "\n\n".join(oraciones[:3]) if oraciones else titular_limpio
     return (
-        f"En el marco de lo ocurrido en el país, {parafraseo[:420].rstrip(' .')}."
-        f"\n\n¿Qué te parece este tema? Comenta tu postura 👇"
-        f"\n\n#Chile #NoticiasChile #Actualidad #Revuelvo"
+        f"🚨 {titular_limpio}\n\n"
+        f"{cuerpo[:550]}\n\n"
+        f"¿Qué opinas de esta noticia? Te leemos en los comentarios 👇\n\n"
+        f"#Chile #NoticiasChile #Actualidad #Revuelvo"
     )
 
 
@@ -308,13 +305,15 @@ def enviar_telegram_con_foto(imagen_bytes, caption):
 
 
 def procesar_noticia(item):
-    link = getattr(item, "link", "")
+    link_raw = getattr(item, "link", "")
     titulo_raw = getattr(item, "title", "")
-    if not link or not titulo_raw:
+    if not link_raw or not titulo_raw:
         return False
 
+    link_real = resolver_url_real(link_raw)
     titulo_limpio = limpiar_titulo(titulo_raw)
 
+    # 1. Buscar foto en el RSS primero
     foto_rss = None
     for enc in getattr(item, "enclosures", []) + getattr(item, "media_content", []):
         href = enc.get("href") or enc.get("url")
@@ -322,12 +321,18 @@ def procesar_noticia(item):
         if foto_rss:
             break
 
-    foto_articulo, texto_articulo = extraer_datos_articulo(link)
-    foto_final = foto_rss or foto_articulo or buscar_imagen_por_titular(titulo_limpio)
+    # 2. Entrar al medio real para sacar la foto de portada y los 8 párrafos de texto
+    foto_articulo, texto_articulo = extraer_datos_articulo(link_real)
+    foto_final = foto_rss or foto_articulo
+
+    # Si no se pudo obtener una foto real de la noticia, no enviamos cuadros grises vacíos
+    if not foto_final:
+        print(f"Descartada por falta de imagen real: {titulo_limpio}")
+        return False
 
     imagen_post = generar_post_imagen(foto_final, titulo_limpio)
-
     copy_parafraseado = parafrasear_para_redes(titulo_limpio, texto_articulo)
+
     caption = (
         f"📲 <b>COPY LISTO PARA IG / FB:</b>\n\n"
         f"<code>{copy_parafraseado}</code>"
