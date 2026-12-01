@@ -19,12 +19,8 @@ HISTORIAL = "enviadas.json"
 FUENTE_PATH = "Anton-Regular.ttf"
 
 FEEDS = [
-FEEDS = [
-    # Google News en tiempo real (última hora en Chile)
     ("Google News 1h", "https://news.google.com/rss/search?q=Chile+when:1h&hl=es-419&gl=CL&ceid=CL:es-419"),
     ("Google News CL", "https://news.google.com/rss?hl=es-419&gl=CL&ceid=CL:es-419"),
-
-    # Medios nacionales principales
     ("Cooperativa", "https://www.cooperativa.cl/noticias/site/tax/port/all/rss____1.xml"),
     ("BioBioChile", "https://www.biobiochile.cl/lista/categorias/nacional/rss"),
     ("T13", "https://www.t13.cl/rss/nacional"),
@@ -66,7 +62,7 @@ def guardar_historial(datos):
 def limpiar_titulo(titulo):
     texto = re.sub(r"\s+", " ", titulo or "").strip()
     texto = re.split(
-        r"\s+[\|\-–]\s+(?:Cooperativa|BioBioChile|T13|EMOL|La Tercera|24Horas|Meganoticias|CHV|Google News).*$",
+        r"\s+[\|\-–]\s+(?:Cooperativa|BioBioChile|T13|EMOL|La Tercera|24Horas|Meganoticias|CHV|ADN|CNN Chile|El Mostrador|Google News).*$",
         texto,
         flags=re.IGNORECASE,
     )[0]
@@ -94,7 +90,6 @@ def descargar_imagen_valida(img_url, base_url=""):
 
 
 def extraer_datos_articulo(url):
-    """Extrae texto del artículo y la mejor imagen vinculada al titular."""
     texto_articulo = ""
     img_articulo = None
 
@@ -139,7 +134,6 @@ def extraer_datos_articulo(url):
 
 
 def buscar_imagen_por_titular(titular):
-    """Busca una foto relacionada al titular si la nota no entrega una imagen válida."""
     palabras_clave = " ".join(limpiar_titulo(titular).split()[:7])
     try:
         resp = requests.get(
@@ -188,7 +182,6 @@ def generar_post_imagen(foto_noticia, titulo):
     )
     canvas.paste(foto_ajustada, (0, 0))
 
-    # Badge REVUELVO arriba al centro
     font_logo = cargar_fuente(34)
     logo_txt = "REVUELVO"
     bbox_logo = draw.textbbox((0, 0), logo_txt, font=font_logo)
@@ -210,7 +203,6 @@ def generar_post_imagen(foto_noticia, titulo):
     )
     draw.text((box_x + pad_x, box_y + pad_y - 4), logo_txt, font=font_logo, fill="#FFFFFF")
 
-    # Franja amarilla inferior con titular en negro
     draw.rectangle([0, ALTO_FOTO, ANCHO, ALTO], fill="#FFE600")
 
     texto_mayus = limpiar_titulo(titulo).upper()
@@ -247,7 +239,6 @@ def generar_post_imagen(foto_noticia, titulo):
 
 
 def parafrasear_para_redes(titular_limpio, texto_articulo):
-    """Parafrasea la noticia completa para entregar la información lista en IG/FB."""
     contexto = texto_articulo.strip() or titular_limpio
 
     if API_KEY_NOTICIAS:
