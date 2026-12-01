@@ -19,10 +19,23 @@ HISTORIAL = "enviadas.json"
 FUENTE_PATH = "Anton-Regular.ttf"
 
 FEEDS = [
+FEEDS = [
+    # Google News en tiempo real (última hora en Chile)
+    ("Google News 1h", "https://news.google.com/rss/search?q=Chile+when:1h&hl=es-419&gl=CL&ceid=CL:es-419"),
+    ("Google News CL", "https://news.google.com/rss?hl=es-419&gl=CL&ceid=CL:es-419"),
+
+    # Medios nacionales principales
     ("Cooperativa", "https://www.cooperativa.cl/noticias/site/tax/port/all/rss____1.xml"),
     ("BioBioChile", "https://www.biobiochile.cl/lista/categorias/nacional/rss"),
     ("T13", "https://www.t13.cl/rss/nacional"),
-    ("Google News CL", "https://news.google.com/rss?hl=es-419&gl=CL&ceid=CL:es-419"),
+    ("24Horas TVN", "https://www.24horas.cl/rss/nacional.xml"),
+    ("ADN Radio", "https://www.adnradio.cl/feed/"),
+    ("La Tercera", "https://www.latercera.com/arc/outboundfeeds/rss/?outputType=xml"),
+    ("El Mostrador", "https://www.elmostrador.cl/destacado/feed/"),
+    ("CNN Chile", "https://www.cnnchile.com/feed/"),
+    ("Meganoticias", "https://news.google.com/rss/search?q=site:meganoticias.cl+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
+    ("CHV Noticias", "https://news.google.com/rss/search?q=site:chvnoticias.cl+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
+    ("EMOL", "https://news.google.com/rss/search?q=site:emol.com+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
 ]
 
 HEADERS = {
