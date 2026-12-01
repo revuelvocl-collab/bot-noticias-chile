@@ -2,8 +2,8 @@ name: Revisar Noticias Chile
 
 on:
   schedule:
-    - cron: '*/10 * * * *' # Se ejecuta cada 10 minutos
-  workflow_dispatch: # Permite ejecutarlo manualmente con un botón
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -24,6 +24,8 @@ jobs:
         run: pip install feedparser requests Pillow beautifulsoup4
 
       - name: Ejecutar bot
+        env:
+          NOTICIAS: ${{ secrets.NOTICIAS }}
         run: python bot.py
 
       - name: Guardar historial de noticias enviadas
