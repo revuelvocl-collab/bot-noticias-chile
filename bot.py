@@ -1,15 +1,15 @@
+import base64
 import io
 import json
 import os
 import re
 import textwrap
 import time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import feedparser
 import requests
 from bs4 import BeautifulSoup
-from googlenewsdecoder import new_decoderv1
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 BOT_TOKEN = "9150677587:AAH12J9aSPMR6HmZN2P2wBzT67TxXwoBz28"
@@ -29,7 +29,7 @@ FEEDS = [
     ("La Tercera", "https://www.latercera.com/arc/outboundfeeds/rss/?outputType=xml"),
     ("CNN Chile", "https://www.cnnchile.com/feed/"),
     ("El Mostrador", "https://www.elmostrador.cl/destacado/feed/"),
-    # Google News (ahora decodificado hacia el medio real)
+    # Google News (decodificado sin librerías frágiles)
     ("Google News 1h", "https://news.google.com/rss/search?q=Chile+when:1h&hl=es-419&gl=CL&ceid=CL:es-419"),
     ("EMOL", "https://news.google.com/rss/search?q=site:emol.com+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
     ("Meganoticias", "https://news.google.com/rss/search?q=site:meganoticias.cl+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
@@ -62,14 +62,41 @@ def guardar_historial(datos):
 
 
 def resolver_url_real(url):
-    """Convierte enlaces cifrados de Google News en la URL real del medio."""
-    if "news.google.com" in url:
-        try:
-            decodificado = new_decoderv1(url, interval=1)
-            if decodificado.get("status") and decodificado.get("decoded_url"):
-                return decodificado["decoded_url"]
-        except Exception as e:
-            print(f"No se pudo decodificar Google News URL: {e}")
+    """Intenta obtener la URL real del medio desde enlaces de Google News."""
+    if not url or "news.google.com" not in url:
+        return url
+
+    try:
+        path_parts = [p for p in urlparse(url).path.split("/") if p]
+        token = ""
+        for idx, part in enumerate(path_parts):
+            if part in ("articles", "rss", "read") and idx + 1 < len(path_parts):
+                token = path_parts[idx + 1]
+                break
+
+        if token:
+            padded = token + "=" * ((4 - len(token) % 4) % 4)
+            decoded_bytes = base64.urlsafe_b64decode(padded.encode("utf-8"))
+            decoded_str = decoded_bytes.decode("latin1", errors="ignore")
+            urls_encontradas = re.findall(r"https?://[^\s\"'<>\\x00-\\x1f]+", decoded_str)
+            for u in urls_encontradas:
+                limpia = u.rstrip(").,;\"'")
+                if "google.com" not in limpia and "gstatic.com" not in limpia:
+                    return limpia
+    except Exception:
+        pass
+
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=10, allow_redirects=True)
+        if "news.google.com" not in resp.url:
+            return resp.url
+        soup = BeautifulSoup(resp.text, "html.parser")
+        c_tag = soup.find("a", href=re.compile(r"^https?://(?!.*google\.com)"))
+        if c_tag and c_tag.get("href"):
+            return c_tag["href"]
+    except Exception:
+        pass
+
     return url
 
 
@@ -113,7 +140,6 @@ def extraer_datos_articulo(url):
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
 
-        # 1. Foto principal: en medios chilenos og:image / twitter:image es casi siempre la foto editorial de la nota
         for selector in [
             ("meta", {"property": "og:image"}),
             ("meta", {"name": "twitter:image"}),
@@ -126,7 +152,6 @@ def extraer_datos_articulo(url):
                     img_articulo = foto
                     break
 
-        # Respaldo: primera imagen grande dentro del artículo
         if not img_articulo:
             contenedores = soup.find_all(["article", "main"]) or [soup]
             for cont in contenedores:
@@ -143,7 +168,6 @@ def extraer_datos_articulo(url):
                 if img_articulo:
                     break
 
-        # 2. Cuerpo completo de la noticia (primeros 8 párrafos reales)
         parrafos = []
         for p in soup.find_all("p"):
             txt = re.sub(r"\s+", " ", p.get_text(" ", strip=True))
@@ -182,7 +206,6 @@ def generar_post_imagen(foto_noticia, titulo):
     )
     canvas.paste(foto_ajustada, (0, 0))
 
-    # Badge REVUELVO arriba al centro
     font_logo = cargar_fuente(34)
     logo_txt = "REVUELVO"
     bbox_logo = draw.textbbox((0, 0), logo_txt, font=font_logo)
@@ -204,7 +227,6 @@ def generar_post_imagen(foto_noticia, titulo):
     )
     draw.text((box_x + pad_x, box_y + pad_y - 4), logo_txt, font=font_logo, fill="#FFFFFF")
 
-    # Franja amarilla inferior con titular en negro
     draw.rectangle([0, ALTO_FOTO, ANCHO, ALTO], fill="#FFE600")
 
     texto_mayus = limpiar_titulo(titulo).upper()
@@ -313,7 +335,6 @@ def procesar_noticia(item):
     link_real = resolver_url_real(link_raw)
     titulo_limpio = limpiar_titulo(titulo_raw)
 
-    # 1. Buscar foto en el RSS primero
     foto_rss = None
     for enc in getattr(item, "enclosures", []) + getattr(item, "media_content", []):
         href = enc.get("href") or enc.get("url")
@@ -321,11 +342,9 @@ def procesar_noticia(item):
         if foto_rss:
             break
 
-    # 2. Entrar al medio real para sacar la foto de portada y los 8 párrafos de texto
     foto_articulo, texto_articulo = extraer_datos_articulo(link_real)
     foto_final = foto_rss or foto_articulo
 
-    # Si no se pudo obtener una foto real de la noticia, no enviamos cuadros grises vacíos
     if not foto_final:
         print(f"Descartada por falta de imagen real: {titulo_limpio}")
         return False
