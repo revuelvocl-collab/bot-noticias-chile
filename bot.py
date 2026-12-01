@@ -16,7 +16,6 @@ CHAT_ID = "8038193924"
 HISTORIAL = "enviadas.json"
 FUENTE_PATH = "Anton-Regular.ttf"
 
-# Usamos feeds directos de medios chilenos para extraer su foto principal (og:image) sin bloqueos de redirección
 FEEDS = [
     ("Cooperativa", "https://www.cooperativa.cl/noticias/site/tax/port/all/rss____1.xml"),
     ("BioBioChile", "https://www.biobiochile.cl/lista/categorias/nacional/rss"),
@@ -24,14 +23,18 @@ FEEDS = [
 ]
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept-Language": "es-CL,es;q=0.9",
 }
 
 
 def cargar_historial():
     if os.path.exists(HISTORIAL):
-        with open(HISTORIAL, "r", encoding="utf-8") as f:
-            return set(json.load(f))
+        try:
+            with open(HISTORIAL, "r", encoding="utf-8") as f:
+                return set(json.load(f))
+        except Exception:
+            return set()
     return set()
 
 
@@ -41,45 +44,58 @@ def guardar_historial(datos):
 
 
 def limpiar_titulo(titulo):
-    # Quita el nombre del medio al final (ej: " - Cooperativa.cl") y pasa a mayúsculas
-    titulo = re.split(r"\s+[\|\-–]\s+(?:Cooperativa|BioBioChile|T13|EMOL|La Tercera).*$", titulo, flags=re.IGNORECASE)[0]
-    return titulo.strip().upper()
+    titulo = re.sub(r"\s+", " ", titulo or "").strip()
+    titulo = re.split(
+        r"\s+[\|\-–]\s+(?:Cooperativa|BioBioChile|T13|EMOL|La Tercera|24Horas).*$",
+        titulo,
+        flags=re.IGNORECASE,
+    )[0]
+    return titulo.strip()
+
+
+def cargar_fuente(tamano):
+    if os.path.exists(FUENTE_PATH):
+        try:
+            return ImageFont.truetype(FUENTE_PATH, tamano)
+        except Exception as e:
+            print(f"Aviso fuente {FUENTE_PATH}: {e}")
+    return ImageFont.load_default()
 
 
 def obtener_imagen_noticia(url):
     try:
         resp = requests.get(url, headers=HEADERS, timeout=12)
+        resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
         og = soup.find("meta", property="og:image") or soup.find("meta", attrs={"name": "twitter:image"})
         if og and og.get("content"):
-            img_url = urljoin(url, og["content"])
+            img_url = urljoin(url, og["content"].strip())
             img_resp = requests.get(img_url, headers=HEADERS, timeout=12)
-            return Image.open(io.BytesIO(img_resp.content)).convert("RGB")
+            img_resp.raise_for_status()
+            img = Image.open(io.BytesIO(img_resp.content))
+            img.load()
+            return img.convert("RGB")
     except Exception as e:
-        print(f"No se pudo extraer imagen de {url}: {e}")
-    # Fondo oscuro de respaldo si la nota no trae foto
+        print(f"Sin imagen externa para {url}: {e}")
     return Image.new("RGB", (1080, 960), (25, 25, 30))
 
 
 def generar_post_imagen(url_noticia, titulo):
-    ANCHO, ALTO = 1080, 1350  # Formato 4:5 ideal para Instagram y Facebook
+    ANCHO, ALTO = 1080, 1350
     ALTO_FOTO = 960
     ALTO_FRANJA = ALTO - ALTO_FOTO
 
     canvas = Image.new("RGB", (ANCHO, ALTO), "#FFE600")
     draw = ImageDraw.Draw(canvas)
 
-    # 1. Foto superior ajustada al espacio sin deformarse
     foto = obtener_imagen_noticia(url_noticia)
-    foto_ajustada = ImageOps.fit(foto, (ANCHO, ALTO_FOTO), method=Image.Resampling.LANCZOS, centering=(0.5, 0.35))
+    foto_ajustada = ImageOps.fit(
+        foto, (ANCHO, ALTO_FOTO), method=Image.Resampling.LANCZOS, centering=(0.5, 0.35)
+    )
     canvas.paste(foto_ajustada, (0, 0))
 
-    # 2. Pastilla roja "REVUELVO" arriba al centro
-    try:
-        font_logo = ImageFont.truetype(FUENTE_PATH, 34)
-    except Exception:
-        font_logo = ImageFont.load_default()
-
+    # Badge REVUELVO arriba al centro
+    font_logo = cargar_fuente(34)
     logo_txt = "REVUELVO"
     bbox_logo = draw.textbbox((0, 0), logo_txt, font=font_logo)
     w_logo = bbox_logo[2] - bbox_logo[0]
@@ -100,25 +116,19 @@ def generar_post_imagen(url_noticia, titulo):
     )
     draw.text((box_x + pad_x, box_y + pad_y - 4), logo_txt, font=font_logo, fill="#FFFFFF")
 
-    # 3. Franja amarilla inferior
+    # Franja amarilla inferior
     draw.rectangle([0, ALTO_FOTO, ANCHO, ALTO], fill="#FFE600")
 
-    # 4. Titular en negro condensado ajustado automáticamente a 3-4 líneas
-    texto = limpiar_titulo(titulo)
+    texto_mayus = limpiar_titulo(titulo).upper()
     tamano_fuente = 68
-    lineas = []
+    lineas = [texto_mayus]
+    font_titulo = cargar_fuente(tamano_fuente)
 
-    while tamano_fuente >= 42:
-        try:
-            font_titulo = ImageFont.truetype(FUENTE_PATH, tamano_fuente)
-        except Exception:
-            font_titulo = ImageFont.load_default()
-            break
-
-        # Calcula caracteres por línea según el ancho disponible (980px)
-        ancho_promedio = draw.textlength("M", font=font_titulo) * 0.58
-        chars_por_linea = max(18, int(980 / ancho_promedio))
-        lineas = textwrap.wrap(texto, width=chars_por_linea)
+    while tamano_fuente >= 36:
+        font_titulo = cargar_fuente(tamano_fuente)
+        ancho_prom = max(12.0, draw.textlength("M", font=font_titulo) * 0.58)
+        chars_por_linea = max(16, int(980 / ancho_prom))
+        lineas = textwrap.wrap(texto_mayus, width=chars_por_linea)
 
         altura_linea = tamano_fuente + 8
         altura_total = len(lineas) * altura_linea
@@ -128,11 +138,11 @@ def generar_post_imagen(url_noticia, titulo):
 
     altura_linea = tamano_fuente + 8
     altura_total = len(lineas) * altura_linea
-    y_actual = ALTO_FOTO + (ALTO_FRANJA - altura_total) // 2 - 4
+    y_actual = ALTO_FOTO + max(10, (ALTO_FRANJA - altura_total) // 2 - 4)
 
-    for linea in lineas:
+    for linea in lineas[:4]:
         w_linea = draw.textlength(linea, font=font_titulo)
-        x_linea = (ANCHO - w_linea) // 2
+        x_linea = max(20, (ANCHO - w_linea) / 2)
         draw.text((x_linea, y_actual), linea, font=font_titulo, fill="#0D0D0D")
         y_actual += altura_linea
 
@@ -142,11 +152,35 @@ def generar_post_imagen(url_noticia, titulo):
     return salida
 
 
+def armar_caption(fuente, titulo_limpio, link):
+    base = (
+        f"🚨 <b>ÚLTIMO MINUTO</b> | {titulo_limpio}\n"
+        f"📰 {fuente} · <a href='{link}'>Nota</a>\n\n"
+        f"📲 <b>Copy IG/FB:</b>\n"
+        f"<code>🚨 {titulo_limpio[:220]}\n\n"
+        f"¿Qué opinas? Te leemos 👇\n"
+        f"#Chile #NoticiasChile #UltimoMinuto #Revuelvo</code>"
+    )
+    # Telegram exige caption <= 1024 caracteres en sendPhoto
+    if len(base) > 1000:
+        titulo_corto = titulo_limpio[:120] + "..."
+        base = (
+            f"🚨 <b>ÚLTIMO MINUTO</b> | {titulo_corto}\n"
+            f"📰 {fuente} · <a href='{link}'>Nota</a>\n\n"
+            f"📲 <b>Copy IG/FB:</b>\n"
+            f"<code>🚨 {titulo_corto}\n\n"
+            f"#Chile #NoticiasChile #Revuelvo</code>"
+        )
+    return base[:1020]
+
+
 def enviar_telegram_con_foto(imagen_bytes, caption):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     files = {"photo": ("post_revuelvo.jpg", imagen_bytes, "image/jpeg")}
     data = {"chat_id": CHAT_ID, "caption": caption, "parse_mode": "HTML"}
-    requests.post(url, data=data, files=files, timeout=20)
+    resp = requests.post(url, data=data, files=files, timeout=25)
+    print(f"Telegram status: {resp.status_code} | {resp.text[:200]}")
+    resp.raise_for_status()
 
 
 def revisar():
@@ -154,27 +188,24 @@ def revisar():
     nuevas = False
 
     for fuente, url_feed in FEEDS:
-        feed = feedparser.parse(url_feed)
-        for item in reversed(feed.entries[:3]):
-            if item.link not in enviadas:
-                titulo_limpio = limpiar_titulo(item.title)
-                imagen = generar_post_imagen(item.link, item.title)
+        try:
+            feed = feedparser.parse(url_feed)
+            for item in reversed(feed.entries[:2]):
+                link = getattr(item, "link", "")
+                titulo_raw = getattr(item, "title", "")
+                if not link or not titulo_raw or link in enviadas:
+                    continue
 
-                # Caption listo para copiar y pegar en Meta Business Suite
-                caption = (
-                    f"🚨 <b>ÚLTIMO MINUTO</b> | {titulo_limpio.capitalize()}.\n\n"
-                    f"📰 Fuente: {fuente}\n"
-                    f"🔗 <a href='{item.link}'>Leer nota completa</a>\n\n"
-                    f"📲 <b>Copy para IG/FB:</b>\n"
-                    f"<code>🚨 {item.title}\n\n"
-                    f"¿Qué opinas de esta noticia? Te leemos en los comentarios 👇\n\n"
-                    f"#Chile #NoticiasChile #UltimoMinuto #Actualidad #Revuelvo</code>"
-                )
-
+                titulo_limpio = limpiar_titulo(titulo_raw)
+                imagen = generar_post_imagen(link, titulo_raw)
+                caption = armar_caption(fuente, titulo_limpio, link)
                 enviar_telegram_con_foto(imagen, caption)
-                enviadas.add(item.link)
+
+                enviadas.add(link)
                 nuevas = True
                 time.sleep(2)
+        except Exception as e:
+            print(f"Error procesando {fuente}: {e}")
 
     if nuevas:
         guardar_historial(enviadas)
