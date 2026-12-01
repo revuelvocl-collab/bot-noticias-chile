@@ -21,7 +21,7 @@ jobs:
           python-version: '3.11'
 
       - name: Instalar dependencias
-        run: pip install feedparser requests Pillow beautifulsoup4
+        run: pip install feedparser requests Pillow beautifulsoup4 googlenewsdecoder
 
       - name: Ejecutar bot
         env:
