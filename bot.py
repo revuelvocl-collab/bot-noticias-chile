@@ -16,7 +16,9 @@ CHAT_ID = "8038193924"
 HISTORIAL = "enviadas.json"
 FUENTE_PATH = "Anton-Regular.ttf"
 
+# Incluye Google News Chile y medios directos para asegurar siempre noticias frescas
 FEEDS = [
+    ("Google News CL", "https://news.google.com/rss?hl=es-419&gl=CL&ceid=CL:es-419"),
     ("Cooperativa", "https://www.cooperativa.cl/noticias/site/tax/port/all/rss____1.xml"),
     ("BioBioChile", "https://www.biobiochile.cl/lista/categorias/nacional/rss"),
     ("T13", "https://www.t13.cl/rss/nacional"),
@@ -46,7 +48,7 @@ def guardar_historial(datos):
 def limpiar_titulo(titulo):
     titulo = re.sub(r"\s+", " ", titulo or "").strip()
     titulo = re.split(
-        r"\s+[\|\-–]\s+(?:Cooperativa|BioBioChile|T13|EMOL|La Tercera|24Horas).*$",
+        r"\s+[\|\-–]\s+(?:Cooperativa|BioBioChile|T13|EMOL|La Tercera|24Horas|Meganoticias|CHV).*$",
         titulo,
         flags=re.IGNORECASE,
     )[0]
@@ -58,25 +60,25 @@ def cargar_fuente(tamano):
         try:
             return ImageFont.truetype(FUENTE_PATH, tamano)
         except Exception as e:
-            print(f"Aviso fuente {FUENTE_PATH}: {e}")
+            print(f"Aviso cargando {FUENTE_PATH}: {e}")
     return ImageFont.load_default()
 
 
 def obtener_imagen_noticia(url):
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=12)
+        resp = requests.get(url, headers=HEADERS, timeout=12, allow_redirects=True)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
         og = soup.find("meta", property="og:image") or soup.find("meta", attrs={"name": "twitter:image"})
         if og and og.get("content"):
-            img_url = urljoin(url, og["content"].strip())
+            img_url = urljoin(resp.url, og["content"].strip())
             img_resp = requests.get(img_url, headers=HEADERS, timeout=12)
             img_resp.raise_for_status()
             img = Image.open(io.BytesIO(img_resp.content))
             img.load()
             return img.convert("RGB")
     except Exception as e:
-        print(f"Sin imagen externa para {url}: {e}")
+        print(f"Sin imagen og:image para {url}: {e}")
     return Image.new("RGB", (1080, 960), (25, 25, 30))
 
 
@@ -161,7 +163,6 @@ def armar_caption(fuente, titulo_limpio, link):
         f"¿Qué opinas? Te leemos 👇\n"
         f"#Chile #NoticiasChile #UltimoMinuto #Revuelvo</code>"
     )
-    # Telegram exige caption <= 1024 caracteres en sendPhoto
     if len(base) > 1000:
         titulo_corto = titulo_limpio[:120] + "..."
         base = (
@@ -190,6 +191,7 @@ def revisar():
     for fuente, url_feed in FEEDS:
         try:
             feed = feedparser.parse(url_feed)
+            print(f"{fuente}: {len(feed.entries)} entradas")
             for item in reversed(feed.entries[:2]):
                 link = getattr(item, "link", "")
                 titulo_raw = getattr(item, "title", "")
@@ -212,4 +214,13 @@ def revisar():
 
 
 if __name__ == "__main__":
+    # Envío de prueba garantizado para verificar la imagen en Telegram
+    img_prueba = generar_post_imagen(
+        "https://www.cooperativa.cl",
+        "CHILE APRUEBA NUEVA MEDIDA DE APOYO EN MEDIO DE DEBATE NACIONAL",
+    )
+    enviar_telegram_con_foto(
+        img_prueba,
+        "🧪 <b>PRUEBA DE PLANTILLA REVUELVO</b>\n\n<code>🚨 Noticia de prueba lista para IG/FB\n\n#Chile #NoticiasChile #Revuelvo</code>",
+    )
     revisar()
