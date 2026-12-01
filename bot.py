@@ -15,12 +15,12 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 BOT_TOKEN = "9150677587:AAH12J9aSPMR6HmZN2P2wBzT67TxXwoBz28"
 CHAT_ID = "8038193924"
 API_KEY_NOTICIAS = os.environ.get("NOTICIAS", "").strip()
+IMGBB_KEY = os.environ.get("IMGBB_KEY", "").strip()
 
 HISTORIAL = "enviadas.json"
 FUENTE_PATH = "Anton-Regular.ttf"
 
 FEEDS = [
-    # Medios directos primero (entregan foto HD y texto completo al instante)
     ("Cooperativa", "https://www.cooperativa.cl/noticias/site/tax/port/all/rss____1.xml"),
     ("BioBioChile", "https://www.biobiochile.cl/lista/categorias/nacional/rss"),
     ("T13", "https://www.t13.cl/rss/nacional"),
@@ -29,7 +29,6 @@ FEEDS = [
     ("La Tercera", "https://www.latercera.com/arc/outboundfeeds/rss/?outputType=xml"),
     ("CNN Chile", "https://www.cnnchile.com/feed/"),
     ("El Mostrador", "https://www.elmostrador.cl/destacado/feed/"),
-    # Google News (decodificado sin librerías frágiles)
     ("Google News 1h", "https://news.google.com/rss/search?q=Chile+when:1h&hl=es-419&gl=CL&ceid=CL:es-419"),
     ("EMOL", "https://news.google.com/rss/search?q=site:emol.com+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
     ("Meganoticias", "https://news.google.com/rss/search?q=site:meganoticias.cl+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
@@ -62,10 +61,8 @@ def guardar_historial(datos):
 
 
 def resolver_url_real(url):
-    """Intenta obtener la URL real del medio desde enlaces de Google News."""
     if not url or "news.google.com" not in url:
         return url
-
     try:
         path_parts = [p for p in urlparse(url).path.split("/") if p]
         token = ""
@@ -73,7 +70,6 @@ def resolver_url_real(url):
             if part in ("articles", "rss", "read") and idx + 1 < len(path_parts):
                 token = path_parts[idx + 1]
                 break
-
         if token:
             padded = token + "=" * ((4 - len(token) % 4) % 4)
             decoded_bytes = base64.urlsafe_b64decode(padded.encode("utf-8"))
@@ -85,7 +81,6 @@ def resolver_url_real(url):
                     return limpia
     except Exception:
         pass
-
     try:
         resp = requests.get(url, headers=HEADERS, timeout=10, allow_redirects=True)
         if "news.google.com" not in resp.url:
@@ -96,7 +91,6 @@ def resolver_url_real(url):
             return c_tag["href"]
     except Exception:
         pass
-
     return url
 
 
@@ -131,10 +125,8 @@ def descargar_imagen_valida(img_url, base_url=""):
 
 
 def extraer_datos_articulo(url):
-    """Extrae la foto principal real (og:image / portada) y el cuerpo completo de la noticia."""
     texto_articulo = ""
     img_articulo = None
-
     try:
         resp = requests.get(url, headers=HEADERS, timeout=14, allow_redirects=True)
         resp.raise_for_status()
@@ -177,7 +169,6 @@ def extraer_datos_articulo(url):
             ):
                 parrafos.append(txt)
         texto_articulo = "\n".join(parrafos[:8])[:2800]
-
     except Exception as e:
         print(f"Error leyendo artículo {url}: {e}")
 
@@ -188,8 +179,8 @@ def cargar_fuente(tamano):
     if os.path.exists(FUENTE_PATH):
         try:
             return ImageFont.truetype(FUENTE_PATH, tamano)
-        except Exception as e:
-            print(f"Aviso fuente {FUENTE_PATH}: {e}")
+        except Exception:
+            pass
     return ImageFont.load_default()
 
 
@@ -262,10 +253,27 @@ def generar_post_imagen(foto_noticia, titulo):
     return salida
 
 
-def parafrasear_para_redes(titular_limpio, texto_articulo):
-    """Redacta un post completo, informativo y atrapante para IG/FB basado en los datos reales de la nota."""
-    contexto = texto_articulo.strip() or titular_limpio
+def subir_a_imgbb(imagen_bytes):
+    if not IMGBB_KEY:
+        return ""
+    try:
+        imagen_bytes.seek(0)
+        b64 = base64.b64encode(imagen_bytes.read()).decode("utf-8")
+        imagen_bytes.seek(0)
+        resp = requests.post(
+            "https://api.imgbb.com/1/upload",
+            data={"key": IMGBB_KEY, "image": b64},
+            timeout=25,
+        )
+        resp.raise_for_status()
+        return resp.json()["data"]["url"]
+    except Exception as e:
+        print(f"Error subiendo a ImgBB: {e}")
+        return ""
 
+
+def parafrasear_para_redes(titular_limpio, texto_articulo):
+    contexto = texto_articulo.strip() or titular_limpio
     if API_KEY_NOTICIAS:
         try:
             resp = requests.post(
@@ -303,7 +311,7 @@ def parafrasear_para_redes(titular_limpio, texto_articulo):
             resp.raise_for_status()
             contenido = resp.json()["choices"][0]["message"]["content"].strip()
             if contenido:
-                return contenido[:930]
+                return contenido[:850]
         except Exception as e:
             print(f"Error en API parafraseo: {e}")
 
@@ -319,8 +327,21 @@ def parafrasear_para_redes(titular_limpio, texto_articulo):
 
 def enviar_telegram_con_foto(imagen_bytes, caption):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
+    imagen_bytes.seek(0)
     files = {"photo": ("post_revuelvo.jpg", imagen_bytes, "image/jpeg")}
-    data = {"chat_id": CHAT_ID, "caption": caption[:1020], "parse_mode": "HTML"}
+    botones = {
+        "inline_keyboard": [
+            [
+                {"text": "✅ Publicar en IG y FB", "callback_data": "publicar"},
+                {"text": "❌ Descartar", "callback_data": "descartar"},
+            ]
+        ]
+    }
+    data = {
+        "chat_id": CHAT_ID,
+        "caption": caption[:1020],
+        "reply_markup": json.dumps(botones),
+    }
     resp = requests.post(url, data=data, files=files, timeout=25)
     print(f"Telegram status: {resp.status_code}")
     resp.raise_for_status()
@@ -350,11 +371,12 @@ def procesar_noticia(item):
         return False
 
     imagen_post = generar_post_imagen(foto_final, titulo_limpio)
+    url_publica = subir_a_imgbb(imagen_post)
     copy_parafraseado = parafrasear_para_redes(titulo_limpio, texto_articulo)
 
     caption = (
-        f"📲 <b>COPY LISTO PARA IG / FB:</b>\n\n"
-        f"<code>{copy_parafraseado}</code>"
+        f"{copy_parafraseado}\n\n"
+        f"IMG_URL: {url_publica}"
     )
 
     enviar_telegram_con_foto(imagen_post, caption)
