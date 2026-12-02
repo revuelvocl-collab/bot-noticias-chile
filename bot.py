@@ -255,21 +255,26 @@ def generar_post_imagen(foto_noticia, titulo):
 
 def subir_a_imgbb(imagen_bytes):
     if not IMGBB_KEY:
+        print("IMGBB_KEY no configurada.")
         return ""
-    try:
-        imagen_bytes.seek(0)
-        b64 = base64.b64encode(imagen_bytes.read()).decode("utf-8")
-        imagen_bytes.seek(0)
-        resp = requests.post(
-            "https://api.imgbb.com/1/upload",
-            data={"key": IMGBB_KEY, "image": b64},
-            timeout=25,
-        )
-        resp.raise_for_status()
-        return resp.json()["data"]["url"]
-    except Exception as e:
-        print(f"Error subiendo a ImgBB: {e}")
-        return ""
+    for intento in range(2):
+        try:
+            imagen_bytes.seek(0)
+            resp = requests.post(
+                "https://api.imgbb.com/1/upload",
+                params={"key": IMGBB_KEY},
+                files={"image": ("post_revuelvo.jpg", imagen_bytes, "image/jpeg")},
+                timeout=30,
+            )
+            resp.raise_for_status()
+            data = resp.json().get("data", {})
+            url_img = data.get("url") or data.get("display_url") or ""
+            if url_img.startswith("http"):
+                return url_img
+        except Exception as e:
+            print(f"Error subiendo a ImgBB (intento {intento + 1}): {e}")
+            time.sleep(2)
+    return ""
 
 
 def parafrasear_para_redes(titular_limpio, texto_articulo):
@@ -325,7 +330,7 @@ def parafrasear_para_redes(titular_limpio, texto_articulo):
     )
 
 
-def enviar_telegram_con_foto(imagen_bytes, caption):
+def enviar_telegram_con_foto(imagen_bytes, copy_texto, url_publica):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     imagen_bytes.seek(0)
     files = {"photo": ("post_revuelvo.jpg", imagen_bytes, "image/jpeg")}
@@ -337,9 +342,13 @@ def enviar_telegram_con_foto(imagen_bytes, caption):
             ]
         ]
     }
+    sufijo_url = f"\n\nIMG_URL: {url_publica}"
+    max_copy = 1020 - len(sufijo_url)
+    caption_final = f"{copy_texto[:max_copy]}{sufijo_url}"
+
     data = {
         "chat_id": CHAT_ID,
-        "caption": caption[:1020],
+        "caption": caption_final,
         "reply_markup": json.dumps(botones),
     }
     resp = requests.post(url, data=data, files=files, timeout=25)
@@ -372,14 +381,13 @@ def procesar_noticia(item):
 
     imagen_post = generar_post_imagen(foto_final, titulo_limpio)
     url_publica = subir_a_imgbb(imagen_post)
+
+    if not url_publica or not url_publica.startswith("http"):
+        print(f"Descartada porque ImgBB no devolvió URL válida: {titulo_limpio}")
+        return False
+
     copy_parafraseado = parafrasear_para_redes(titulo_limpio, texto_articulo)
-
-    caption = (
-        f"{copy_parafraseado}\n\n"
-        f"IMG_URL: {url_publica}"
-    )
-
-    enviar_telegram_con_foto(imagen_post, caption)
+    enviar_telegram_con_foto(imagen_post, copy_parafraseado, url_publica)
     return True
 
 
