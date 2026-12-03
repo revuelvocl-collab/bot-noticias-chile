@@ -248,7 +248,7 @@ def generar_post_imagen(foto_noticia, titulo):
         y_actual += altura_linea
 
     salida = io.BytesIO()
-    canvas.save(salida, format="JPEG", quality=92)
+    canvas.save(salida, format="JPEG", quality=90, optimize=True)
     salida.seek(0)
     return salida
 
@@ -256,8 +256,12 @@ def generar_post_imagen(foto_noticia, titulo):
 def subir_a_imgbb(imagen_bytes):
     if not IMGBB_KEY:
         print("IMGBB_KEY no configurada.")
-        return ""
-    for intento in range(2):
+        return "", ""
+    if imagen_bytes.getbuffer().nbytes < 1000:
+        print("Imagen generada vacía o demasiado pequeña.")
+        return "", ""
+
+    for intento in range(3):
         try:
             imagen_bytes.seek(0)
             resp = requests.post(
@@ -267,14 +271,28 @@ def subir_a_imgbb(imagen_bytes):
                 timeout=30,
             )
             resp.raise_for_status()
-            data = resp.json().get("data", {})
-            url_img = data.get("url") or data.get("display_url") or ""
+            payload = resp.json()
+            if not payload.get("success"):
+                raise ValueError(f"Respuesta ImgBB sin éxito: {payload}")
+            data = payload.get("data", {})
+            imagen_info = data.get("image") or {}
+            url_img = imagen_info.get("url") or data.get("url") or data.get("display_url") or ""
+            delete_url = data.get("delete_url") or ""
             if url_img.startswith("http"):
-                return url_img
+                return url_img, delete_url
         except Exception as e:
             print(f"Error subiendo a ImgBB (intento {intento + 1}): {e}")
-            time.sleep(2)
-    return ""
+            time.sleep(2.5)
+    return "", ""
+
+
+def borrar_de_imgbb(delete_url):
+    if not delete_url:
+        return
+    try:
+        requests.get(delete_url, headers=HEADERS, timeout=15)
+    except Exception as e:
+        print(f"No se pudo borrar imagen en ImgBB: {e}")
 
 
 def parafrasear_para_redes(titular_limpio, texto_articulo):
@@ -380,15 +398,19 @@ def procesar_noticia(item):
         return False
 
     imagen_post = generar_post_imagen(foto_final, titulo_limpio)
-    url_publica = subir_a_imgbb(imagen_post)
+    url_publica, delete_url = subir_a_imgbb(imagen_post)
 
     if not url_publica or not url_publica.startswith("http"):
         print(f"Descartada porque ImgBB no devolvió URL válida: {titulo_limpio}")
+        imagen_post.close()
         return False
 
-    copy_parafraseado = parafrasear_para_redes(titulo_limpio, texto_articulo)
-    enviar_telegram_con_foto(imagen_post, copy_parafraseado, url_publica)
-    return True
+    try:
+        copy_parafraseado = parafrasear_para_redes(titulo_limpio, texto_articulo)
+        enviar_telegram_con_foto(imagen_post, copy_parafraseado, url_publica)
+        return True
+    finally:
+        imagen_post.close()
 
 
 def revisar():
@@ -405,7 +427,7 @@ def revisar():
                 if procesar_noticia(item):
                     enviadas.add(link)
                     nuevas = True
-                    time.sleep(2)
+                    time.sleep(3)
         except Exception as e:
             print(f"Error en feed {fuente}: {e}")
 
