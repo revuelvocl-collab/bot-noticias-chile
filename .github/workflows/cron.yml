@@ -2,7 +2,7 @@ name: Bot Noticias Chile
 
 on:
   schedule:
-    - cron: "*/3 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -28,8 +28,10 @@ jobs:
 
       - name: Ejecutar bot
         env:
-          NOTICIAS: ${{ secrets.NOTICIAS }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
           IMGBB_KEY: ${{ secrets.IMGBB_KEY }}
+          NOTICIAS: ${{ secrets.NOTICIAS }}
         run: python bot.py
 
       - name: Guardar historial de noticias enviadas
@@ -37,4 +39,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add enviadas.json
-          git diff --staged --quiet || (git commit -m "Actualizar historial de noticias enviadas" && git push)
+          if ! git diff --staged --quiet; then
+            git commit -m "Actualizar historial de noticias enviadas"
+            git pull --rebase --autostash origin HEAD
+            git push
+          fi
