@@ -130,6 +130,32 @@ def limpiar_titulo(titulo):
     return texto.strip()
 
 
+def detectar_categoria(titulo, fuente=""):
+    texto = f"{titulo} {fuente}".lower()
+    if any(p in texto for p in (
+        "gol", "fútbol", "futbol", "tenis", "tabilo", "colo-colo", "u de chile",
+        "uc", "básquetbol", "basquetbol", "roja", "anfp", "champions", "premier",
+        "partido", "mundial", "deporte", "atleta", "torneo", "copa", "rashford", "pochettino", "mourinho"
+    )):
+        return "DEPORTES"
+    if any(p in texto for p in (
+        "dólar", "dolar", "inflación", "inflacion", "ipc", "imacec", "economía", "economia",
+        "banco", "subsidio", "empleo", "desempleo", "sueldo", "pensión", "pension", "multa", "colusión", "pyme"
+    )):
+        return "ECONOMÍA"
+    if any(p in texto for p in (
+        "gobierno", "presidente", "ministro", "diputado", "senador", "congreso",
+        "ley", "gabinete", "elección", "eleccion", "kast", "boric", "alcalde", "municip", "republicano"
+    )):
+        return "POLÍTICA"
+    if any(p in texto for p in (
+        "sismo", "terremoto", "tsunami", "shoa", "lluvia", "alerta", "incendio",
+        "accidente", "choque", "camión", "camion", "ruta", "carabineros", "pdi", "detenido"
+    )):
+        return "ACTUALIDAD"
+    return "NACIONAL"
+
+
 def descargar_imagen_valida(img_url, base_url=""):
     if not img_url:
         return None
@@ -210,71 +236,119 @@ def cargar_fuente(tamano):
     return ImageFont.load_default()
 
 
-def generar_post_imagen(foto_noticia, titulo):
-    ANCHO, ALTO = 1080, 1350
-    ALTO_FOTO = 960
-    ALTO_FRANJA = ALTO - ALTO_FOTO
+def generar_post_imagen(foto_noticia, titulo, categoria="NACIONAL"):
+    ANCHO, ALTO = 1080, 1350  # Formato 4:5 ideal para Instagram y Facebook
+    ALTO_FOTO = 980
+    ALTO_TEXTO_AREA = ALTO - ALTO_FOTO  # Bloque inferior oscuro (370 px)
+    COLOR_FONDO = (17, 17, 17)  # #111111
+    COLOR_AMARILLO = "#FFE600"
+    COLOR_ROJO = "#C81E1E"
 
-    canvas = Image.new("RGB", (ANCHO, ALTO), "#FFE600")
+    canvas = Image.new("RGB", (ANCHO, ALTO), COLOR_FONDO)
+
+    # 1. Foto principal con encuadre superior para proteger rostros
+    foto_ajustada = ImageOps.fit(
+        foto_noticia,
+        (ANCHO, ALTO_FOTO),
+        method=Image.Resampling.LANCZOS,
+        centering=(0.5, 0.25),
+    ).convert("RGBA")
+
+    # 2. Degradado suave hacia #111111 en los últimos 280 px de la foto
+    gradiente = Image.new("RGBA", (ANCHO, ALTO_FOTO), (0, 0, 0, 0))
+    draw_g = ImageDraw.Draw(gradiente)
+    ALTO_GRAD = 280
+    inicio_y = ALTO_FOTO - ALTO_GRAD
+    for i in range(ALTO_GRAD):
+        alpha = int(255 * (i / ALTO_GRAD) ** 1.6)
+        draw_g.line([(0, inicio_y + i), (ANCHO, inicio_y + i)], fill=(*COLOR_FONDO, alpha))
+
+    foto_con_grad = Image.alpha_composite(foto_ajustada, gradiente).convert("RGB")
+    canvas.paste(foto_con_grad, (0, 0))
+
     draw = ImageDraw.Draw(canvas)
 
-    foto_ajustada = ImageOps.fit(
-        foto_noticia, (ANCHO, ALTO_FOTO), method=Image.Resampling.LANCZOS, centering=(0.5, 0.32)
-    )
-    canvas.paste(foto_ajustada, (0, 0))
+    # 3. Pastillas superiores izquierda: REVUELVO (roja) + CATEGORÍA (amarilla)
+    margin_x, margin_y = 44, 44
 
     font_logo = cargar_fuente(34)
     logo_txt = "REVUELVO"
     bbox_logo = draw.textbbox((0, 0), logo_txt, font=font_logo)
     w_logo = bbox_logo[2] - bbox_logo[0]
     h_logo = bbox_logo[3] - bbox_logo[1]
-
-    pad_x, pad_y = 26, 10
-    box_w = w_logo + pad_x * 2
-    box_h = h_logo + pad_y * 2
-    box_x = (ANCHO - box_w) // 2
-    box_y = 28
+    pad_lx, pad_ly = 22, 10
+    logo_w = w_logo + pad_lx * 2
+    logo_h = h_logo + pad_ly * 2
 
     draw.rounded_rectangle(
-        [box_x, box_y, box_x + box_w, box_y + box_h],
-        radius=10,
-        fill="#C81E1E",
-        outline="#FFFFFF",
-        width=2,
+        [margin_x, margin_y, margin_x + logo_w, margin_y + logo_h],
+        radius=12,
+        fill=COLOR_ROJO,
     )
-    draw.text((box_x + pad_x, box_y + pad_y - 4), logo_txt, font=font_logo, fill="#FFFFFF")
+    draw.text(
+        (margin_x + pad_lx, margin_y + pad_ly - bbox_logo[1]),
+        logo_txt,
+        font=font_logo,
+        fill="#FFFFFF",
+    )
 
-    draw.rectangle([0, ALTO_FOTO, ANCHO, ALTO], fill="#FFE600")
+    font_cat = cargar_fuente(22)
+    cat_txt = categoria.upper()
+    bbox_cat = draw.textbbox((0, 0), cat_txt, font=font_cat)
+    w_cat = bbox_cat[2] - bbox_cat[0]
+    h_cat = bbox_cat[3] - bbox_cat[1]
+    pad_cx, pad_cy = 18, 10
+    cat_w = w_cat + pad_cx * 2
+    cat_h = h_cat + pad_cy * 2
+    cat_x = margin_x + logo_w + 14
+    cat_y = margin_y + (logo_h - cat_h) // 2
 
+    draw.rounded_rectangle(
+        [cat_x, cat_y, cat_x + cat_w, cat_y + cat_h],
+        radius=cat_h // 2,
+        fill=COLOR_AMARILLO,
+    )
+    draw.text(
+        (cat_x + pad_cx, cat_y + pad_cy - bbox_cat[1]),
+        cat_txt,
+        font=font_cat,
+        fill="#111111",
+    )
+
+    # 4. Titular en amarillo condensado en el bloque oscuro inferior
     texto_mayus = limpiar_titulo(titulo).upper()
-    tamano_fuente = 68
+    padding_lat = 64
+    max_ancho_texto = ANCHO - (padding_lat * 2)
+
+    tamano_fuente = 82
     lineas = [texto_mayus]
     font_titulo = cargar_fuente(tamano_fuente)
 
-    while tamano_fuente >= 36:
+    while tamano_fuente >= 44:
         font_titulo = cargar_fuente(tamano_fuente)
-        ancho_prom = max(12.0, draw.textlength("M", font=font_titulo) * 0.58)
-        chars_por_linea = max(16, int(980 / ancho_prom))
+        ancho_prom = max(12.0, draw.textlength("M", font=font_titulo) * 0.56)
+        chars_por_linea = max(12, int(max_ancho_texto / ancho_prom))
         lineas = textwrap.wrap(texto_mayus, width=chars_por_linea)
 
-        altura_linea = tamano_fuente + 8
+        altura_linea = int(tamano_fuente * 1.12)
         altura_total = len(lineas) * altura_linea
-        if altura_total <= ALTO_FRANJA - 45 and len(lineas) <= 4:
+        if altura_total <= ALTO_TEXTO_AREA - 60 and len(lineas) <= 3:
             break
         tamano_fuente -= 4
 
-    altura_linea = tamano_fuente + 8
+    lineas = lineas[:3]
+    altura_linea = int(tamano_fuente * 1.12)
     altura_total = len(lineas) * altura_linea
-    y_actual = ALTO_FOTO + max(10, (ALTO_FRANJA - altura_total) // 2 - 4)
+    y_actual = ALTO_FOTO + max(10, (ALTO_TEXTO_AREA - altura_total) // 2 - 12)
 
-    for linea in lineas[:4]:
+    for linea in lineas:
         w_linea = draw.textlength(linea, font=font_titulo)
-        x_linea = max(20, (ANCHO - w_linea) / 2)
-        draw.text((x_linea, y_actual), linea, font=font_titulo, fill="#0D0D0D")
+        x_linea = max(padding_lat, (ANCHO - w_linea) / 2)
+        draw.text((x_linea, y_actual), linea, font=font_titulo, fill=COLOR_AMARILLO)
         y_actual += altura_linea
 
     salida = io.BytesIO()
-    canvas.save(salida, format="JPEG", quality=90, optimize=True)
+    canvas.save(salida, format="JPEG", quality=92, optimize=True)
     salida.seek(0)
     return salida
 
@@ -398,7 +472,6 @@ def limpiar_imagenes_antiguas(registro, noticias_recibidas_hoy=0):
         proveedor = item.get("provider", "imgbb")
         delete_url = item.get("delete_url", "")
 
-        # Las imágenes temporales de Litterbox caducan solas a las 24h
         if proveedor == "litterbox" and (ahora - ts >= 24 * 3600):
             continue
 
@@ -503,7 +576,7 @@ def enviar_telegram_con_foto(imagen_bytes, copy_texto, url_publica):
     resp.raise_for_status()
 
 
-def procesar_noticia(item, registro_imagenes):
+def procesar_noticia(item, registro_imagenes, fuente=""):
     link_raw = getattr(item, "link", "")
     titulo_raw = getattr(item, "title", "")
     if not link_raw or not titulo_raw:
@@ -526,7 +599,8 @@ def procesar_noticia(item, registro_imagenes):
         print(f"Descartada por falta de imagen real: {titulo_limpio}")
         return False
 
-    imagen_post = generar_post_imagen(foto_final, titulo_limpio)
+    categoria = detectar_categoria(titulo_limpio, fuente)
+    imagen_post = generar_post_imagen(foto_final, titulo_limpio, categoria)
     url_publica, delete_url, proveedor = subir_imagen_con_respaldo(imagen_post)
 
     if not url_publica or not url_publica.startswith("http"):
@@ -566,7 +640,7 @@ def revisar():
                 link = getattr(item, "link", "")
                 if not link or link in enviadas:
                     continue
-                if procesar_noticia(item, registro_imagenes):
+                if procesar_noticia(item, registro_imagenes, fuente):
                     enviadas.add(link)
                     nuevas = True
                     contador_recibidas += 1
