@@ -12,9 +12,8 @@ import requests
 from bs4 import BeautifulSoup
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-BOT_TOKEN = "9150677587:AAH12J9aSPMR6HmZN2P2wBzT67TxXwoBz28"
-CHAT_ID = "8038193924"
-API_KEY_NOTICIAS = os.environ.get("NOTICIAS", "").strip()
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+CHAT_ID = os.environ.get("CHAT_ID", "").strip()
 IMGBB_KEY = os.environ.get("IMGBB_KEY", "").strip()
 
 HISTORIAL = "enviadas.json"
