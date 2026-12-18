@@ -261,32 +261,50 @@ def subir_a_imgbb(imagen_bytes):
         print("Imagen generada vacía o demasiado pequeña.")
         return "", ""
 
+    imagen_bytes.seek(0)
+    imagen_b64 = base64.b64encode(imagen_bytes.read()).decode("utf-8")
+
     for intento in range(3):
         try:
-            imagen_bytes.seek(0)
             resp = requests.post(
                 "https://api.imgbb.com/1/upload",
-                params={"key": IMGBB_KEY},
-                files={"image": ("post_revuelvo.jpg", imagen_bytes, "image/jpeg")},
+                data={"key": IMGBB_KEY, "image": imagen_b64},
                 timeout=30,
             )
-            resp.raise_for_status()
+            if not resp.ok:
+                try:
+                    err_obj = resp.json().get("error")
+                    if isinstance(err_obj, dict):
+                        err_msg = err_obj.get("message", str(err_obj))
+                    elif err_obj:
+                        err_msg = str(err_obj)
+                    else:
+                        err_msg = resp.text[:150] or "sin detalle"
+                except Exception:
+                    err_msg = resp.text[:150] or "sin detalle"
+                if IMGBB_KEY:
+                    err_msg = err_msg.replace(IMGBB_KEY, "***")
+                print(f"Error subiendo a ImgBB (intento {intento + 1}): HTTP {resp.status_code} - {err_msg}")
+                time.sleep(2.5)
+                continue
+
             payload = resp.json()
             if not payload.get("success"):
-                error_msg = (payload.get("error") or {}).get("message") or "sin detalle"
+                err_obj = payload.get("error")
+                error_msg = err_obj.get("message", str(err_obj)) if isinstance(err_obj, dict) else "sin detalle"
                 raise ValueError(f"Respuesta ImgBB sin éxito: {error_msg}")
+
             data = payload.get("data", {})
             imagen_info = data.get("image") or {}
             url_img = imagen_info.get("url") or data.get("url") or data.get("display_url") or ""
             delete_url = data.get("delete_url") or ""
             if url_img.startswith("http"):
                 return url_img, delete_url
-        except requests.exceptions.HTTPError as e:
-            status = e.response.status_code if e.response is not None else "?"
-            print(f"Error subiendo a ImgBB (intento {intento + 1}): HTTP {status}")
-            time.sleep(2.5)
         except Exception as e:
-            print(f"Error subiendo a ImgBB (intento {intento + 1}): {type(e).__name__}: {e}")
+            err_txt = str(e)
+            if IMGBB_KEY:
+                err_txt = err_txt.replace(IMGBB_KEY, "***")
+            print(f"Error subiendo a ImgBB (intento {intento + 1}): {type(e).__name__}: {err_txt}")
             time.sleep(2.5)
     return "", ""
 
