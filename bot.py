@@ -170,7 +170,7 @@ def extraer_datos_articulo(url):
                 parrafos.append(txt)
         texto_articulo = "\n".join(parrafos[:8])[:2800]
     except Exception as e:
-        print(f"Error leyendo artículo {url}: {e}")
+        print(f"Error leyendo artículo {url}: {type(e).__name__}")
 
     return img_articulo, texto_articulo
 
@@ -273,15 +273,20 @@ def subir_a_imgbb(imagen_bytes):
             resp.raise_for_status()
             payload = resp.json()
             if not payload.get("success"):
-                raise ValueError(f"Respuesta ImgBB sin éxito: {payload}")
+                error_msg = (payload.get("error") or {}).get("message") or "sin detalle"
+                raise ValueError(f"Respuesta ImgBB sin éxito: {error_msg}")
             data = payload.get("data", {})
             imagen_info = data.get("image") or {}
             url_img = imagen_info.get("url") or data.get("url") or data.get("display_url") or ""
             delete_url = data.get("delete_url") or ""
             if url_img.startswith("http"):
                 return url_img, delete_url
+        except requests.exceptions.HTTPError as e:
+            status = e.response.status_code if e.response is not None else "?"
+            print(f"Error subiendo a ImgBB (intento {intento + 1}): HTTP {status}")
+            time.sleep(2.5)
         except Exception as e:
-            print(f"Error subiendo a ImgBB (intento {intento + 1}): {type(e).__name__}")
+            print(f"Error subiendo a ImgBB (intento {intento + 1}): {type(e).__name__}: {e}")
             time.sleep(2.5)
     return "", ""
 
