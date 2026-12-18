@@ -18,7 +18,13 @@ IMGBB_KEY = os.environ.get("IMGBB_KEY", "").strip()
 API_KEY_NOTICIAS = os.environ.get("NOTICIAS", "").strip()
 
 HISTORIAL = "enviadas.json"
+REGISTRO_IMAGENES = "imagenes_subidas.json"
 FUENTE_PATH = "Anton-Regular.ttf"
+
+# Limpieza de imágenes antiguas
+MAX_EDAD_HORAS = 24
+BORRADO_DIARIO_BASE = 50
+MULTIPLICADOR_ACORDE = 2  # Permite subir el cupo si en el día entran muchas noticias
 
 FEEDS = [
     ("Cooperativa", "https://www.cooperativa.cl/noticias/site/tax/port/all/rss____1.xml"),
@@ -58,6 +64,26 @@ def cargar_historial():
 def guardar_historial(datos):
     with open(HISTORIAL, "w", encoding="utf-8") as f:
         json.dump(list(datos)[-500:], f, indent=2)
+
+
+def cargar_registro_imagenes():
+    if os.path.exists(REGISTRO_IMAGENES):
+        try:
+            with open(REGISTRO_IMAGENES, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+    return {"items": [], "borradas_24h": []}
+
+
+def guardar_registro_imagenes(registro):
+    registro["items"] = registro.get("items", [])[-1500:]
+    ahora = time.time()
+    registro["borradas_24h"] = [t for t in registro.get("borradas_24h", []) if ahora - t < 86400]
+    with open(REGISTRO_IMAGENES, "w", encoding="utf-8") as f:
+        json.dump(registro, f, indent=2)
 
 
 def resolver_url_real(url):
@@ -309,13 +335,93 @@ def subir_a_imgbb(imagen_bytes):
     return "", ""
 
 
+def subir_a_litterbox(imagen_bytes):
+    if imagen_bytes.getbuffer().nbytes < 1000:
+        return ""
+    for intento in range(2):
+        try:
+            imagen_bytes.seek(0)
+            resp = requests.post(
+                "https://litterbox.catbox.moe/resources/internals/api.php",
+                data={"reqtype": "fileupload", "time": "24h"},
+                files={"fileToUpload": ("post_revuelvo.jpg", imagen_bytes, "image/jpeg")},
+                timeout=30,
+            )
+            resp.raise_for_status()
+            url_img = resp.text.strip()
+            if url_img.startswith("http"):
+                print("Respaldo OK: imagen subida a Litterbox (expira en 24h).")
+                return url_img
+        except Exception as e:
+            print(f"Error en respaldo Litterbox (intento {intento + 1}): {type(e).__name__}")
+            time.sleep(2)
+    return ""
+
+
+def subir_imagen_con_respaldo(imagen_bytes):
+    url_img, delete_url = subir_a_imgbb(imagen_bytes)
+    if url_img:
+        return url_img, delete_url, "imgbb"
+
+    url_respaldo = subir_a_litterbox(imagen_bytes)
+    if url_respaldo:
+        return url_respaldo, "", "litterbox"
+
+    return "", "", ""
+
+
 def borrar_de_imgbb(delete_url):
     if not delete_url:
-        return
+        return False
     try:
-        requests.get(delete_url, headers=HEADERS, timeout=15)
+        resp = requests.get(delete_url, headers=HEADERS, timeout=15, allow_redirects=True)
+        return resp.status_code < 400
     except Exception as e:
         print(f"No se pudo borrar imagen en ImgBB: {type(e).__name__}")
+        return False
+
+
+def limpiar_imagenes_antiguas(registro, noticias_recibidas_hoy=0):
+    ahora = time.time()
+    umbral_segundos = MAX_EDAD_HORAS * 3600
+    borradas_24h = [t for t in registro.get("borradas_24h", []) if ahora - t < 86400]
+
+    cupo_objetivo_diario = max(BORRADO_DIARIO_BASE, noticias_recibidas_hoy * MULTIPLICADOR_ACORDE)
+    cupo_restante = max(0, cupo_objetivo_diario - len(borradas_24h))
+
+    items = registro.get("items", [])
+    restantes = []
+    borradas_en_corrida = 0
+
+    for item in items:
+        ts = item.get("ts", 0)
+        proveedor = item.get("provider", "imgbb")
+        delete_url = item.get("delete_url", "")
+
+        # Las imágenes temporales de Litterbox caducan solas a las 24h
+        if proveedor == "litterbox" and (ahora - ts >= 24 * 3600):
+            continue
+
+        if (ahora - ts >= umbral_segundos) and cupo_restante > 0:
+            if proveedor == "imgbb" and delete_url:
+                if borrar_de_imgbb(delete_url):
+                    borradas_24h.append(ahora)
+                    borradas_en_corrida += 1
+                    cupo_restante -= 1
+                else:
+                    restantes.append(item)
+            else:
+                borradas_24h.append(ahora)
+                borradas_en_corrida += 1
+                cupo_restante -= 1
+        else:
+            restantes.append(item)
+
+    registro["items"] = restantes
+    registro["borradas_24h"] = borradas_24h
+    if borradas_en_corrida:
+        print(f"Limpieza de imágenes: {borradas_en_corrida} eliminadas (cupo 24h: {len(borradas_24h)}/{cupo_objetivo_diario}).")
+    return borradas_en_corrida > 0
 
 
 def parafrasear_para_redes(titular_limpio, texto_articulo):
@@ -397,7 +503,7 @@ def enviar_telegram_con_foto(imagen_bytes, copy_texto, url_publica):
     resp.raise_for_status()
 
 
-def procesar_noticia(item):
+def procesar_noticia(item, registro_imagenes):
     link_raw = getattr(item, "link", "")
     titulo_raw = getattr(item, "title", "")
     if not link_raw or not titulo_raw:
@@ -421,27 +527,37 @@ def procesar_noticia(item):
         return False
 
     imagen_post = generar_post_imagen(foto_final, titulo_limpio)
-    url_publica, delete_url = subir_a_imgbb(imagen_post)
+    url_publica, delete_url, proveedor = subir_imagen_con_respaldo(imagen_post)
 
     if not url_publica or not url_publica.startswith("http"):
-        print(f"Descartada porque ImgBB no devolvió URL válida: {titulo_limpio}")
+        print(f"Descartada porque ningún host devolvió URL válida: {titulo_limpio}")
         imagen_post.close()
         return False
 
     try:
         copy_parafraseado = parafrasear_para_redes(titulo_limpio, texto_articulo)
         enviar_telegram_con_foto(imagen_post, copy_parafraseado, url_publica)
+        registro_imagenes.setdefault("items", []).append(
+            {
+                "url": url_publica,
+                "delete_url": delete_url,
+                "provider": proveedor,
+                "ts": time.time(),
+            }
+        )
         return True
     finally:
         imagen_post.close()
 
 
 def revisar():
-    if not BOT_TOKEN or not CHAT_ID or not IMGBB_KEY:
-        raise RuntimeError("Faltan secrets obligatorios (BOT_TOKEN, CHAT_ID o IMGBB_KEY).")
+    if not BOT_TOKEN or not CHAT_ID:
+        raise RuntimeError("Faltan secrets obligatorios (BOT_TOKEN o CHAT_ID).")
 
     enviadas = cargar_historial()
+    registro_imagenes = cargar_registro_imagenes()
     nuevas = False
+    contador_recibidas = 0
 
     for fuente, url_feed in FEEDS:
         try:
@@ -450,15 +566,20 @@ def revisar():
                 link = getattr(item, "link", "")
                 if not link or link in enviadas:
                     continue
-                if procesar_noticia(item):
+                if procesar_noticia(item, registro_imagenes):
                     enviadas.add(link)
                     nuevas = True
+                    contador_recibidas += 1
                     time.sleep(3)
         except Exception as e:
             print(f"Error en feed {fuente}: {type(e).__name__}")
 
+    limpieza_hecha = limpiar_imagenes_antiguas(registro_imagenes, contador_recibidas)
+
     if nuevas:
         guardar_historial(enviadas)
+    if nuevas or limpieza_hecha:
+        guardar_registro_imagenes(registro_imagenes)
 
 
 if __name__ == "__main__":
