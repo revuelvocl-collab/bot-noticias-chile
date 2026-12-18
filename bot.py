@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 CHAT_ID = os.environ.get("CHAT_ID", "").strip()
 IMGBB_KEY = os.environ.get("IMGBB_KEY", "").strip()
+API_KEY_NOTICIAS = os.environ.get("NOTICIAS", "").strip()
 
 HISTORIAL = "enviadas.json"
 FUENTE_PATH = "Anton-Regular.ttf"
@@ -280,7 +281,7 @@ def subir_a_imgbb(imagen_bytes):
             if url_img.startswith("http"):
                 return url_img, delete_url
         except Exception as e:
-            print(f"Error subiendo a ImgBB (intento {intento + 1}): {e}")
+            print(f"Error subiendo a ImgBB (intento {intento + 1}): {type(e).__name__}")
             time.sleep(2.5)
     return "", ""
 
@@ -291,7 +292,7 @@ def borrar_de_imgbb(delete_url):
     try:
         requests.get(delete_url, headers=HEADERS, timeout=15)
     except Exception as e:
-        print(f"No se pudo borrar imagen en ImgBB: {e}")
+        print(f"No se pudo borrar imagen en ImgBB: {type(e).__name__}")
 
 
 def parafrasear_para_redes(titular_limpio, texto_articulo):
@@ -335,7 +336,7 @@ def parafrasear_para_redes(titular_limpio, texto_articulo):
             if contenido:
                 return contenido[:850]
         except Exception as e:
-            print(f"Error en API parafraseo: {e}")
+            print(f"Error en API parafraseo: {type(e).__name__}")
 
     oraciones = [s.strip() for s in re.split(r"(?<=[.!?])\s+", contexto) if len(s.strip()) > 35]
     cuerpo = "\n\n".join(oraciones[:3]) if oraciones else titular_limpio
@@ -413,6 +414,9 @@ def procesar_noticia(item):
 
 
 def revisar():
+    if not BOT_TOKEN or not CHAT_ID or not IMGBB_KEY:
+        raise RuntimeError("Faltan secrets obligatorios (BOT_TOKEN, CHAT_ID o IMGBB_KEY).")
+
     enviadas = cargar_historial()
     nuevas = False
 
@@ -428,7 +432,7 @@ def revisar():
                     nuevas = True
                     time.sleep(3)
         except Exception as e:
-            print(f"Error en feed {fuente}: {e}")
+            print(f"Error en feed {fuente}: {type(e).__name__}")
 
     if nuevas:
         guardar_historial(enviadas)
