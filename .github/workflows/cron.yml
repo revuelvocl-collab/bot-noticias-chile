@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: bot-noticias-chile
+  cancel-in-progress: false
+
 jobs:
   ejecutar-bot:
     runs-on: ubuntu-latest
@@ -32,6 +36,8 @@ jobs:
           CHAT_ID: ${{ secrets.CHAT_ID }}
           IMGBB_KEY: ${{ secrets.IMGBB_KEY }}
           NOTICIAS: ${{ secrets.NOTICIAS }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: python bot.py
 
       - name: Guardar historial de noticias enviadas
