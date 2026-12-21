@@ -35,10 +35,10 @@ FEEDS = [
     ("La Tercera", "https://www.latercera.com/arc/outboundfeeds/rss/?outputType=xml"),
     ("CNN Chile", "https://www.cnnchile.com/feed/"),
     ("El Mostrador", "https://www.elmostrador.cl/destacado/feed/"),
-    ("Google News 1h", "https://news.google.com/rss/search?q=Chile+when:1h&hl=es-419&gl=CL&ceid=CL:es-419"),
-    ("EMOL", "https://news.google.com/rss/search?q=site:emol.com+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
-    ("Meganoticias", "https://news.google.com/rss/search?q=site:meganoticias.cl+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
-    ("CHV Noticias", "https://news.google.com/rss/search?q=site:chvnoticias.cl+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
+    ("Google News 1h", "https://news.google.com/rss/search?q=(Chile+OR+pol%C3%ADtica+OR+gobierno+OR+congreso)+-f%C3%BAtbol+-concierto+-pel%C3%ADcula+when:1h&hl=es-419&gl=CL&ceid=CL:es-419"),
+    ("EMOL", "https://news.google.com/rss/search?q=site:emol.com+(nacional+OR+pol%C3%ADtica+OR+gobierno+OR+econom%C3%ADa)+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
+    ("Meganoticias", "https://news.google.com/rss/search?q=site:meganoticias.cl+(nacional+OR+pol%C3%ADtica+OR+gobierno)+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
+    ("CHV Noticias", "https://news.google.com/rss/search?q=site:chvnoticias.cl+(nacional+OR+pol%C3%ADtica+OR+gobierno)+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
 ]
 
 HEADERS = {
@@ -130,27 +130,72 @@ def limpiar_titulo(titulo):
     return texto.strip()
 
 
+RUTAS_EXCLUIDAS = (
+    "/deportes/", "/futbol/", "/tenis/", "/basquetbol/", "/motorsport/",
+    "/espectaculos/", "/entretencion/", "/entretenimiento/", "/cultura/",
+    "/cine/", "/musica/", "/series/", "/television/", "/tv/", "/farandula/",
+    "/tendencias/", "/tecnologia/", "/gaming/", "/horoscopo/", "/cocina/",
+    "/recetas/", "/viajes/", "/autos/", "/vida-actual/", "/magazine/",
+)
+
+PALABRAS_EXCLUIDAS = (
+    # Fútbol y deportes
+    "fútbol", "futbol", "gol ", "goles", "colo-colo", "colo colo", "u. de chile",
+    "u de chile", "universidad de chile", "universidad católica", "anfp",
+    "selección chilena", "la roja", "champions", "libertadores", "sudamericana",
+    "premier league", "la liga", "serie a", "bundesliga", "copa chile",
+    "campeonato nacional", "superclásico", "superclasico", "fichaje", "dt ",
+    "entrenador", "arquero", "delantero", "mediocampista", "tenis", "tabilo",
+    "jarry", "garin", "básquetbol", "basquetbol", "nba", "fórmula 1", "formula 1",
+    "boxeo", "ufc", "atletismo", "natación", "maratón", "olímpic", "panamericanos",
+    "mundial de", "rashford", "pochettino", "mourinho", "messi", "ronaldo",
+    # Conciertos, música, cine, series y espectáculos
+    "concierto", "conciertos", "recital", "lollapalooza", "movistar arena",
+    "estadio nacional recibe", "gira musical", "álbum", "album", "nuevo disco",
+    "canción", "cancion", "cantante", "banda sonora", "telonero", "entradas para",
+    "preventa", "puntoticket", "ticketmaster", "película", "pelicula", "películas",
+    "cine", "cartelera", "taquilla", "estreno", "netflix", "disney+", "hbo",
+    "amazon prime", "paramount+", "serie de", "nueva temporada", "tráiler",
+    "trailer", "actor", "actriz", "oscar", "grammy", "emmy", "farándula",
+    "farandula", "reality", "gran hermano", "miss universo", "festival de viña",
+    "gala de viña", "influencer", "tiktoker", "youtuber", "streamer",
+    # Otros temas fuera de foco
+    "horóscopo", "horoscopo", "signos del zodiaco", "receta de", "videojuego",
+    "playstation", "xbox", "nintendo", "truco de whatsapp", "iphone",
+)
+
+
+def es_noticia_nacional_o_politica(titulo, url="", fuente=""):
+    url_baja = (url or "").lower()
+    if any(ruta in url_baja for ruta in RUTAS_EXCLUIDAS):
+        return False
+
+    texto = f" {titulo} ".lower()
+    if any(p in texto for p in PALABRAS_EXCLUIDAS):
+        return False
+
+    return True
+
+
 def detectar_categoria(titulo, fuente=""):
     texto = f"{titulo} {fuente}".lower()
     if any(p in texto for p in (
-        "gol", "fútbol", "futbol", "tenis", "tabilo", "colo-colo", "u de chile",
-        "uc", "básquetbol", "basquetbol", "roja", "anfp", "champions", "premier",
-        "partido", "mundial", "deporte", "atleta", "torneo", "copa", "rashford", "pochettino", "mourinho"
-    )):
-        return "DEPORTES"
-    if any(p in texto for p in (
         "dólar", "dolar", "inflación", "inflacion", "ipc", "imacec", "economía", "economia",
-        "banco", "subsidio", "empleo", "desempleo", "sueldo", "pensión", "pension", "multa", "colusión", "pyme"
+        "banco central", "subsidio", "empleo", "desempleo", "sueldo", "pensión", "pension",
+        "afp", "isapre", "fonasa", "bencina", "combustible", "tarifa", "impuesto", "colusión", "pyme"
     )):
         return "ECONOMÍA"
     if any(p in texto for p in (
-        "gobierno", "presidente", "ministro", "diputado", "senador", "congreso",
-        "ley", "gabinete", "elección", "eleccion", "kast", "boric", "alcalde", "municip", "republicano"
+        "gobierno", "presidente", "ministro", "ministra", "diputado", "senador", "congreso",
+        "cámara", "senado", "proyecto de ley", "ley", "gabinete", "elección", "eleccion",
+        "kast", "boric", "alcalde", "municip", "republicano", "udi", "rn", "pc", "ps",
+        "frente amplio", "contraloría", "moneda", "la moneda", "reforma"
     )):
         return "POLÍTICA"
     if any(p in texto for p in (
-        "sismo", "terremoto", "tsunami", "shoa", "lluvia", "alerta", "incendio",
-        "accidente", "choque", "camión", "camion", "ruta", "carabineros", "pdi", "detenido"
+        "sismo", "terremoto", "tsunami", "shoa", "senapred", "lluvia", "alerta", "incendio",
+        "accidente", "choque", "camión", "camion", "ruta", "carabineros", "pdi", "detenido",
+        "formalizado", "fiscalía", "homicidio", "robo", "encerrona", "portonazo"
     )):
         return "ACTUALIDAD"
     return "NACIONAL"
@@ -497,8 +542,10 @@ def limpiar_imagenes_antiguas(registro, noticias_recibidas_hoy=0):
     return borradas_en_corrida > 0
 
 
-def parafrasear_para_redes(titular_limpio, texto_articulo):
+def generar_contenido_editorial(titular_limpio, texto_articulo, fuente=""):
     contexto = texto_articulo.strip() or titular_limpio
+    categoria_def = detectar_categoria(titular_limpio, fuente)
+
     if API_KEY_NOTICIAS:
         try:
             resp = requests.post(
@@ -510,44 +557,83 @@ def parafrasear_para_redes(titular_limpio, texto_articulo):
                 json={
                     "model": "llama-3.3-70b-versatile",
                     "temperature": 0.65,
+                    "response_format": {"type": "json_object"},
                     "messages": [
                         {
                             "role": "system",
                             "content": (
-                                "Eres editor jefe de redes sociales para un medio noticioso chileno en Instagram y Facebook (Revuelvo). "
-                                "Redacta el texto completo de la publicación parafraseando la noticia con palabras propias, tono periodístico ágil, "
-                                "cercano e informativo. Incluye todos los datos clave que aparezcan en el texto (cifras, precios, fechas, comunas, "
-                                "autoridades o consecuencias). Prohibido mencionar otros medios o poner enlaces.\n\n"
-                                "Estructura obligatoria:\n"
-                                "1) Línea inicial con emoji + gancho informativo potente (1 oración).\n"
-                                "2) Cuerpo de 2 párrafos cortos con el desarrollo y los datos concretos de la noticia.\n"
-                                "3) Pregunta directa para generar debate en los comentarios.\n"
-                                "4) 4 hashtags relevantes de Chile (#Chile #NoticiasChile ...)."
+                                "Eres editor jefe de un medio noticioso chileno de alto alcance en Instagram y Facebook (Revuelvo). "
+                                "Debes responder ÚNICAMENTE un JSON válido con las claves: "
+                                "`es_nacional_o_politica` (boolean), `categoria` (string), `titular_imagen` (string), `copy_redes` (string).\n\n"
+                                "REGLA ESTRICTA DE FILTRO (`es_nacional_o_politica`):\n"
+                                "- Devuelve `true` SOLO si la noticia trata sobre actualidad nacional de Chile o política chilena "
+                                "(gobierno, congreso, leyes, economía/bolsillo en Chile, seguridad/policial en Chile, servicios públicos, "
+                                "transporte, salud, educación o emergencias en Chile).\n"
+                                "- Devuelve `false` si trata sobre deportes/fútbol/tenis, conciertos/recitales/música, películas/cine/series/TV, "
+                                "farándula, espectáculos, tecnología/videojuegos, horóscopo, o noticias internacionales sin impacto directo en Chile.\n\n"
+                                "CATEGORÍA (`categoria`):\n"
+                                "- Elige exactamente una de: \"POLÍTICA\", \"NACIONAL\", \"ECONOMÍA\", \"ACTUALIDAD\".\n\n"
+                                "TITULAR PARA LA IMAGEN (`titular_imagen`):\n"
+                                "- Reescribe el titular para hacerlo mucho más llamativo, directo y de alto impacto para redes sociales, "
+                                "sin mentir ni inventar datos.\n"
+                                "- Máximo 10 palabras (ideal 6 a 9 palabras, máx 65 caracteres) para que se lea gigante en la foto.\n"
+                                "- Usa verbos fuertes, foco en cómo afecta a la gente o tensión política/social (ej: \"GOLPE AL BOLSILLO: ...\", "
+                                "\"TENSIÓN EN EL CONGRESO: ...\", \"URGENTE EN CHILE: ...\"). Sin emojis ni comillas.\n\n"
+                                "TEXTO DE LA PUBLICACIÓN (`copy_redes`):\n"
+                                "- Parafrasea con palabras propias, tono ágil, cercano e informativo, con todos los datos concretos "
+                                "(cifras, montos, fechas, comunas, autoridades o consecuencias). Prohibido mencionar otros medios o poner enlaces.\n"
+                                "- Estructura obligatoria:\n"
+                                "  1) Línea inicial con emoji + gancho potente que detenga el scroll (1 oración).\n"
+                                "  2) 2 párrafos cortos y claros con el desarrollo y datos clave.\n"
+                                "  3) Pregunta directa que invite a opinar y debatir en los comentarios.\n"
+                                "  4) 4 hashtags relevantes de Chile (#Chile #NoticiasChile ...)."
                             ),
                         },
                         {
                             "role": "user",
-                            "content": f"Titular: {titular_limpio}\n\nTexto completo de la noticia:\n{contexto}",
+                            "content": f"Titular original: {titular_limpio}\n\nTexto completo de la noticia:\n{contexto}",
                         },
                     ],
                 },
                 timeout=25,
             )
             resp.raise_for_status()
-            contenido = resp.json()["choices"][0]["message"]["content"].strip()
-            if contenido:
-                return contenido[:850]
+            raw_json = resp.json()["choices"][0]["message"]["content"].strip()
+            data = json.loads(raw_json)
+
+            es_valida = bool(data.get("es_nacional_o_politica", True))
+            cat = str(data.get("categoria", categoria_def)).strip().upper()
+            if cat not in ("POLÍTICA", "NACIONAL", "ECONOMÍA", "ACTUALIDAD"):
+                cat = categoria_def
+
+            titular_img = re.sub(r"\s+", " ", str(data.get("titular_imagen", "")).strip()).strip("\"'")
+            if not titular_img or len(titular_img) < 12:
+                titular_img = titular_limpio
+
+            copy_txt = str(data.get("copy_redes", "")).strip()
+            if copy_txt:
+                return {
+                    "es_nacional_o_politica": es_valida,
+                    "categoria": cat,
+                    "titular_imagen": titular_img[:95],
+                    "copy_redes": copy_txt[:850],
+                }
         except Exception as e:
-            print(f"Error en API parafraseo: {type(e).__name__}")
+            print(f"Error en API editorial: {type(e).__name__}")
 
     oraciones = [s.strip() for s in re.split(r"(?<=[.!?])\s+", contexto) if len(s.strip()) > 35]
     cuerpo = "\n\n".join(oraciones[:3]) if oraciones else titular_limpio
-    return (
-        f"🚨 {titular_limpio}\n\n"
-        f"{cuerpo[:550]}\n\n"
-        f"¿Qué opinas de esta noticia? Te leemos en los comentarios 👇\n\n"
-        f"#Chile #NoticiasChile #Actualidad #Revuelvo"
-    )
+    return {
+        "es_nacional_o_politica": True,
+        "categoria": categoria_def,
+        "titular_imagen": titular_limpio,
+        "copy_redes": (
+            f"🚨 {titular_limpio}\n\n"
+            f"{cuerpo[:550]}\n\n"
+            f"¿Qué opinas de esto? Te leemos en los comentarios 👇\n\n"
+            f"#Chile #NoticiasChile #Actualidad #Revuelvo"
+        ),
+    }
 
 
 def enviar_telegram_con_foto(imagen_bytes, copy_texto, url_publica):
@@ -580,10 +666,14 @@ def procesar_noticia(item, registro_imagenes, fuente=""):
     link_raw = getattr(item, "link", "")
     titulo_raw = getattr(item, "title", "")
     if not link_raw or not titulo_raw:
-        return False
+        return "omitir"
 
     link_real = resolver_url_real(link_raw)
     titulo_limpio = limpiar_titulo(titulo_raw)
+
+    if not es_noticia_nacional_o_politica(titulo_limpio, link_real, fuente):
+        print(f"Descartada por tema fuera de foco (pre-filtro): {titulo_limpio}")
+        return "descartar_permanente"
 
     foto_rss = None
     for enc in getattr(item, "enclosures", []) + getattr(item, "media_content", []):
@@ -597,20 +687,27 @@ def procesar_noticia(item, registro_imagenes, fuente=""):
 
     if not foto_final:
         print(f"Descartada por falta de imagen real: {titulo_limpio}")
-        return False
+        return "omitir"
 
-    categoria = detectar_categoria(titulo_limpio, fuente)
-    imagen_post = generar_post_imagen(foto_final, titulo_limpio, categoria)
+    editorial = generar_contenido_editorial(titulo_limpio, texto_articulo, fuente)
+    if not editorial["es_nacional_o_politica"]:
+        print(f"Descartada por filtro editorial IA (no nacional/política): {titulo_limpio}")
+        return "descartar_permanente"
+
+    imagen_post = generar_post_imagen(
+        foto_final,
+        editorial["titular_imagen"],
+        editorial["categoria"],
+    )
     url_publica, delete_url, proveedor = subir_imagen_con_respaldo(imagen_post)
 
     if not url_publica or not url_publica.startswith("http"):
         print(f"Descartada porque ningún host devolvió URL válida: {titulo_limpio}")
         imagen_post.close()
-        return False
+        return "omitir"
 
     try:
-        copy_parafraseado = parafrasear_para_redes(titulo_limpio, texto_articulo)
-        enviar_telegram_con_foto(imagen_post, copy_parafraseado, url_publica)
+        enviar_telegram_con_foto(imagen_post, editorial["copy_redes"], url_publica)
         registro_imagenes.setdefault("items", []).append(
             {
                 "url": url_publica,
@@ -619,7 +716,7 @@ def procesar_noticia(item, registro_imagenes, fuente=""):
                 "ts": time.time(),
             }
         )
-        return True
+        return "enviada"
     finally:
         imagen_post.close()
 
@@ -640,11 +737,15 @@ def revisar():
                 link = getattr(item, "link", "")
                 if not link or link in enviadas:
                     continue
-                if procesar_noticia(item, registro_imagenes, fuente):
+                resultado = procesar_noticia(item, registro_imagenes, fuente)
+                if resultado == "enviada":
                     enviadas.add(link)
                     nuevas = True
                     contador_recibidas += 1
                     time.sleep(3)
+                elif resultado == "descartar_permanente":
+                    enviadas.add(link)
+                    nuevas = True
         except Exception as e:
             print(f"Error en feed {fuente}: {type(e).__name__}")
 
