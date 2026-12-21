@@ -8,9 +8,10 @@ import time
 from urllib.parse import urljoin, urlparse
 
 import feedparser
+import numpy as np
 import requests
 from bs4 import BeautifulSoup
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 CHAT_ID = os.environ.get("CHAT_ID", "").strip()
@@ -236,6 +237,169 @@ def cargar_fuente(tamano):
     return ImageFont.load_default()
 
 
+def _ruido_volutas_humo(alto, ancho, rng):
+    """Genera textura orgánica multi-escala para volutas sutiles de humo."""
+    acumulado = np.zeros((alto, ancho), dtype=np.float32)
+    octavas = [(6, 0.50), (12, 0.28), (24, 0.14), (48, 0.08)]
+    for celdas, peso in octavas:
+        grilla = rng.random((celdas, max(2, int(celdas * ancho / alto))), dtype=np.float32)
+        capa = Image.fromarray((grilla * 255.0).astype(np.uint8), mode="L").resize(
+            (ancho, alto), resample=Image.Resampling.BICUBIC
+        )
+        acumulado += (np.asarray(capa, dtype=np.float32) / 255.0) * peso
+    acumulado = np.clip((acumulado - 0.36) / 0.48, 0.0, 1.0)
+    return acumulado ** 1.45
+
+
+def aplicar_edicion_cinematografica(foto_rgb):
+    """
+    Aplica edición fotográfica cinematográfica de alto impacto preservando
+    sujetos, poses, ropa, fondo, textos y composición originales.
+    """
+    base_rgb = foto_rgb.convert("RGB")
+    ancho, alto = base_rgb.size
+    rng = np.random.default_rng()
+
+    # Coordenadas normalizadas
+    yy, xx = np.mgrid[0:alto, 0:ancho].astype(np.float32)
+    nx = xx / max(1, ancho - 1)
+    ny = yy / max(1, alto - 1)
+
+    # 1. Separación de profundidad: desenfoque y oscurecimiento sutil del fondo periférico
+    fondo_blur = base_rgb.filter(ImageFilter.GaussianBlur(radius=4.5))
+    arr_orig = np.asarray(base_rgb, dtype=np.float32) / 255.0
+    arr_blur = np.asarray(fondo_blur, dtype=np.float32) / 255.0
+
+    dist_foco = np.sqrt(((nx - 0.50) / 0.42) ** 2 + ((ny - 0.40) / 0.38) ** 2)
+    mascara_fondo = np.clip((dist_foco - 0.48) / 0.72, 0.0, 1.0) ** 1.5
+    mascara_fondo_3d = mascara_fondo[..., None]
+
+    arr = arr_orig * (1.0 - mascara_fondo_3d * 0.68) + arr_blur * (mascara_fondo_3d * 0.68)
+    arr *= (1.0 - mascara_fondo_3d * 0.28)
+
+    # 2. Microcontraste y nitidez fotorrealista cruda (antes de grano y partículas)
+    img_prof = Image.fromarray(np.clip(arr * 255.0, 0, 255).astype(np.uint8), mode="RGB")
+    img_nitida = img_prof.filter(ImageFilter.UnsharpMask(radius=1.5, percent=130, threshold=2))
+    img_local = img_nitida.filter(ImageFilter.UnsharpMask(radius=14, percent=32, threshold=4))
+    arr = np.asarray(img_local, dtype=np.float32) / 255.0
+
+    # 3. Dodge & Burn + luz principal direccional dramática (claroscuro)
+    blur_db = np.asarray(img_local.filter(ImageFilter.GaussianBlur(radius=42)), dtype=np.float32) / 255.0
+    detalle_db = arr - blur_db
+    arr = np.clip(arr + detalle_db * 0.38, 0.0, 1.0)
+
+    # Luz principal direccional desde arriba-izquierda hacia abajo-derecha
+    dist_key = np.sqrt(((nx - 0.30) / 0.65) ** 2 + ((ny - 0.22) / 0.65) ** 2)
+    luz_direccional = np.clip(1.14 - 0.34 * (dist_key ** 1.25), 0.74, 1.14)[..., None]
+    arr = np.clip(arr * luz_direccional, 0.0, 1.0)
+
+    # Curva S cinematográfica para profundizar sombras hacia negros/carbón intensos
+    lum = 0.2126 * arr[..., 0] + 0.7152 * arr[..., 1] + 0.0722 * arr[..., 2]
+    lum_curva = np.where(
+        lum < 0.5,
+        0.5 * ((lum * 2.0) ** 1.28),
+        1.0 - 0.5 * (((1.0 - lum) * 2.0) ** 1.14),
+    )
+    escala_lum = np.where(lum > 1e-4, lum_curva / np.maximum(lum, 1e-4), 1.0)
+    arr = np.clip(arr * np.clip(escala_lum, 0.65, 1.35)[..., None], 0.0, 1.0)
+
+    # 4. Gradación de color cinematográfica: luces cálidas cobrizas/naranjas + sombras frías azul grisáceo
+    lum = 0.2126 * arr[..., 0] + 0.7152 * arr[..., 1] + 0.0722 * arr[..., 2]
+    peso_sombras = np.clip((0.52 - lum) / 0.52, 0.0, 1.0) ** 1.35
+    peso_luces = np.clip((lum - 0.42) / 0.58, 0.0, 1.0) ** 1.25
+
+    # Desaturación sutil en sombras profundas hacia carbón/azul grisáceo oscuro
+    lum_3d = lum[..., None]
+    arr = arr * (1.0 - peso_sombras[..., None] * 0.35) + lum_3d * (peso_sombras[..., None] * 0.35)
+
+    # Split-toning
+    arr[..., 0] += peso_luces * 0.085 - peso_sombras * 0.032
+    arr[..., 1] += peso_luces * 0.032 - peso_sombras * 0.008
+    arr[..., 2] += -peso_luces * 0.055 + peso_sombras * 0.036
+    arr = np.clip(arr, 0.0, 1.0)
+
+    # 5. Rim light cálido (naranja, ámbar y dorado intenso) envolviendo bordes y contornos
+    gris_u8 = np.clip(lum * 255.0, 0, 255).astype(np.uint8)
+    bordes_img = Image.fromarray(gris_u8, mode="L").filter(ImageFilter.FIND_EDGES)
+    bordes = np.asarray(bordes_img, dtype=np.float32) / 255.0
+    bordes = np.clip((bordes - 0.14) / 0.65, 0.0, 1.0) ** 1.3
+    # Enfatiza contornos en zona de sujetos (superior y media)
+    peso_zona_rim = np.clip(1.15 - (ny ** 1.4) * 0.55, 0.35, 1.0)
+    rim_fino = np.asarray(
+        Image.fromarray((bordes * peso_zona_rim * 255.0).astype(np.uint8), mode="L").filter(
+            ImageFilter.GaussianBlur(radius=2.2)
+        ),
+        dtype=np.float32,
+    ) / 255.0
+    rim_halo = np.asarray(
+        Image.fromarray((bordes * peso_zona_rim * 255.0).astype(np.uint8), mode="L").filter(
+            ImageFilter.GaussianBlur(radius=10.0)
+        ),
+        dtype=np.float32,
+    ) / 255.0
+
+    rim_total = np.clip(rim_fino * 0.62 + rim_halo * 0.42, 0.0, 1.0)[..., None]
+    color_rim = np.array([1.0, 0.62, 0.18], dtype=np.float32)  # Ámbar / dorado / naranja
+    # Mezcla Screen para no quemar ni empastar
+    rim_capa = rim_total * color_rim * 0.58
+    arr = 1.0 - (1.0 - arr) * (1.0 - np.clip(rim_capa, 0.0, 0.85))
+
+    # 6. Viñeta oscura en bordes superiores y laterales
+    v_lat = np.clip((np.abs(nx - 0.5) * 2.0 - 0.45) / 0.55, 0.0, 1.0) ** 1.7
+    v_sup = np.clip((0.36 - ny) / 0.36, 0.0, 1.0) ** 1.6
+    vineta = np.clip(1.0 - (v_lat * 0.38 + v_sup * 0.34), 0.42, 1.0)[..., None]
+    arr *= vineta
+
+    # 7. Sutiles volutas de humo gris semitransparente en parte baja y media
+    humo_tex = _ruido_volutas_humo(alto, ancho, rng)
+    mascara_altura_humo = np.clip((ny - 0.34) / 0.50, 0.0, 1.0) * np.clip((1.05 - ny) / 0.25, 0.25, 1.0)
+    alpha_humo = np.clip(humo_tex * mascara_altura_humo * 0.24, 0.0, 0.24)[..., None]
+    color_humo = np.array([0.66, 0.68, 0.71], dtype=np.float32)
+    arr = arr * (1.0 - alpha_humo) + color_humo * alpha_humo
+
+    # 8. Chispas y brasas naranjas brillantes con ligero desenfoque de movimiento y bokeh
+    capa_chispas = Image.new("RGBA", (ancho, alto), (0, 0, 0, 0))
+    draw_c = ImageDraw.Draw(capa_chispas)
+
+    # Bokeh suaves fuera de foco
+    for _ in range(18):
+        cx = int(rng.integers(20, ancho - 20))
+        cy = int(rng.integers(int(alto * 0.28), alto - 15))
+        radio = int(rng.integers(6, 17))
+        alpha_b = int(rng.integers(38, 88))
+        draw_c.ellipse(
+            [cx - radio, cy - radio, cx + radio, cy + radio],
+            fill=(255, int(rng.integers(105, 165)), 25, alpha_b),
+        )
+    capa_bokeh = capa_chispas.filter(ImageFilter.GaussianBlur(radius=6.5))
+
+    # Chispas finas con ligero trazo de movimiento ascendente
+    capa_trazos = Image.new("RGBA", (ancho, alto), (0, 0, 0, 0))
+    draw_t = ImageDraw.Draw(capa_trazos)
+    for _ in range(34):
+        cx = float(rng.integers(15, ancho - 15))
+        cy = float(rng.integers(int(alto * 0.22), alto - 10))
+        largo = float(rng.uniform(4.0, 14.0))
+        ang = float(rng.uniform(-1.95, -1.15))  # Trayectoria diagonal ascendente
+        dx = np.cos(ang) * largo
+        dy = np.sin(ang) * largo
+        grosor = int(rng.integers(1, 3))
+        alpha_s = int(rng.integers(140, 235))
+        draw_t.line([(cx, cy), (cx + dx, cy + dy)], fill=(255, 140, 30, alpha_s), width=grosor)
+        draw_t.ellipse([cx - 1.5, cy - 1.5, cx + 1.5, cy + 1.5], fill=(255, 225, 145, alpha_s))
+    capa_trazos_blur = capa_trazos.filter(ImageFilter.GaussianBlur(radius=1.1))
+
+    # 9. Grano fino sutil fotorrealista (en tonos medios para mantener negros limpios)
+    peso_grano = (1.0 - np.abs(lum - 0.45) * 1.3).clip(0.25, 1.0)[..., None]
+    grano = rng.normal(0.0, 0.018, size=(alto, ancho, 1)).astype(np.float32) * peso_grano
+    arr = np.clip(arr + grano, 0.0, 1.0)
+
+    resultado = Image.fromarray((arr * 255.0).astype(np.uint8), mode="RGB").convert("RGBA")
+    resultado = Image.alpha_composite(resultado, capa_bokeh)
+    resultado = Image.alpha_composite(resultado, capa_trazos_blur)
+    return resultado.convert("RGB")
+
+
 def generar_post_imagen(foto_noticia, titulo, categoria="NACIONAL"):
     ANCHO, ALTO = 1080, 1350  # Formato 4:5 ideal para Instagram y Facebook
     ALTO_FOTO = 980
@@ -246,13 +410,14 @@ def generar_post_imagen(foto_noticia, titulo, categoria="NACIONAL"):
 
     canvas = Image.new("RGB", (ANCHO, ALTO), COLOR_FONDO)
 
-    # 1. Foto principal con encuadre superior para proteger rostros
+    # 1. Foto principal con encuadre superior para proteger rostros + edición cinematográfica
     foto_ajustada = ImageOps.fit(
         foto_noticia,
         (ANCHO, ALTO_FOTO),
         method=Image.Resampling.LANCZOS,
         centering=(0.5, 0.25),
-    ).convert("RGBA")
+    )
+    foto_ajustada = aplicar_edicion_cinematografica(foto_ajustada).convert("RGBA")
 
     # 2. Degradado suave hacia #111111 en los últimos 280 px de la foto
     gradiente = Image.new("RGBA", (ANCHO, ALTO_FOTO), (0, 0, 0, 0))
