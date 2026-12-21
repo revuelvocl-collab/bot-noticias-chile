@@ -24,7 +24,7 @@ jobs:
       - name: Instalar dependencias
         run: |
           python -m pip install --upgrade pip
-          pip install feedparser requests beautifulsoup4 pillow numpy
+          pip install feedparser requests beautifulsoup4 pillow
 
       - name: Ejecutar bot
         env:
