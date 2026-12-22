@@ -759,19 +759,45 @@ def extraer_datos_articulo(url):
                     break
             img_articulo = mejor_foto
 
+        contenedores_texto = soup.find_all(["article", "main"])
+        nodos_p = []
+        for cont in contenedores_texto:
+            nodos_p.extend(cont.find_all("p"))
+        if len(nodos_p) < 3:
+            nodos_p = soup.find_all("p")
+
         parrafos = []
-        for p in soup.find_all("p"):
-            txt = re.sub(r"\s+", " ", p.get_text(" ", strip=True))
-            if len(txt) >= 50 and not any(
-                x in txt.lower()
-                for x in (
-                    "cookies", "suscríbete", "compartir", "publicidad",
-                    "derechos reservados", "lee también", "revisa también",
-                    "te podría interesar", "inicia sesión",
-                )
-            ):
-                parrafos.append(txt)
-        texto_articulo = "\n".join(parrafos[:8])[:2800]
+        vistos_p = set()
+        frases_basura = (
+            "cookies", "suscríbete", "suscribete", "hazte socio", "compartir",
+            "publicidad", "derechos reservados", "lee también", "lee tambien",
+            "revisa también", "revisa tambien", "te podría interesar",
+            "te podria interesar", "inicia sesión", "inicia sesion",
+            "escucha la nota", "sigue nuestro canal", "whatsapp",
+            "newsletter", "recibe alertas", "comenta esta noticia",
+            "imagen referencial", "foto:", "crédito:", "credito:",
+            "agencia uno", "aton chile", "todos los derechos",
+        )
+        total_chars = 0
+        for p in nodos_p:
+            txt = re.sub(r"\s+", " ", p.get_text(" ", strip=True)).strip()
+            # Quitar datelines típicos (ej. "SANTIAGO.- ", "VALPARAÍSO.- ")
+            txt = re.sub(r"^[A-ZÁÉÍÓÚÑ\s]{3,24}\.\s*[-–—]\s*", "", txt)
+            baja_p = txt.lower()
+            if len(txt) < 45 or baja_p in vistos_p:
+                continue
+            if any(x in baja_p for x in frases_basura):
+                continue
+            if txt.startswith(("Por ", "POR ", "Redacción ", "Agencia ")):
+                continue
+            vistos_p.add(baja_p)
+            if total_chars + len(txt) > 2800 and parrafos:
+                break
+            parrafos.append(txt)
+            total_chars += len(txt) + 1
+            if len(parrafos) >= 8:
+                break
+        texto_articulo = "\n".join(parrafos)
     except Exception as e:
         print(f"Error leyendo artículo {url}: {type(e).__name__}")
 
@@ -1431,12 +1457,334 @@ def subir_imagen_confiable(imagen_bytes):
 
 
 # ============================================================================
-# REDACCIÓN Y ENVÍO A TELEGRAM (CONTRATO COMPATIBLE CON MAKE.COM)
+# REDACCIÓN EDITORIAL Y ENVÍO A TELEGRAM (SIN CORTES DE TEXTO + COMPATIBLE MAKE)
 # ============================================================================
 
+TELEGRAM_CAPTION_MAX_U16 = 1015  # Telegram permite 1024 unidades UTF-16; dejamos 9 de margen
 
-def parafrasear_para_redes(titular_limpio, texto_articulo, categoria="NACIONAL"):
-    contexto = texto_articulo.strip() or titular_limpio
+ABREVIATURAS_ES = (
+    "sr", "sra", "srta", "dr", "dra", "prof", "gral", "pdte", "pdta",
+    "dip", "sen", "art", "arts", "inc", "num", "nro", "pag", "pags",
+    "etc", "ej", "aprox", "hrs", "min", "seg", "km", "ltda", "cia",
+    "av", "avda", "depto", "ed", "vol", "cap", "tel", "ext",
+)
+
+
+def longitud_telegram(texto):
+    """Mide longitud exacta en unidades UTF-16 (como exige la API de Telegram)."""
+    if not texto:
+        return 0
+    return len(texto.encode("utf-16-le")) // 2
+
+
+def calcular_presupuesto_caption(url_publica):
+    """Calcula el máximo exacto de unidades UTF-16 disponibles para el copy antes de IMG_URL."""
+    sufijo = f"\n\nIMG_URL: {(url_publica or '').strip()}"
+    return max(300, TELEGRAM_CAPTION_MAX_U16 - longitud_telegram(sufijo))
+
+
+def dividir_oraciones_espanol(texto):
+    """
+    Divide un texto en oraciones completas respetando abreviaturas comunes en español
+    (Sr., Dr., EE.UU., DD.HH., S.A., Art., iniciales, etc.).
+    """
+    limpio = re.sub(r"\s+", " ", (texto or "")).strip()
+    if not limpio:
+        return []
+
+    marcador = "\x00"
+    protegido = limpio
+
+    # Proteger siglas con puntos (EE.UU., DD.HH., S.A., J.A.)
+    protegido = re.sub(
+        r"\b(?:[A-ZÁÉÍÓÚÑ]{1,2}\.){2,}",
+        lambda m: m.group(0).replace(".", marcador),
+        protegido,
+    )
+    # Proteger abreviaturas comunes (Sr., Dra., Art., etc.)
+    patron_abrev = r"\b(?:" + "|".join(ABREVIATURAS_ES) + r")\."
+    protegido = re.sub(
+        patron_abrev,
+        lambda m: m.group(0).replace(".", marcador),
+        protegido,
+        flags=re.IGNORECASE,
+    )
+    # Proteger iniciales seguidas de apellido (ej. "J. Kast")
+    protegido = re.sub(
+        r"\b([A-ZÁÉÍÓÚÑ])\.(?=\s+[A-ZÁÉÍÓÚÑ])",
+        lambda m: m.group(1) + marcador,
+        protegido,
+    )
+
+    partes = re.split(r'(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡"“\'(\d])', protegido)
+    oraciones = []
+    for p in partes:
+        restaurada = p.replace(marcador, ".").strip()
+        if restaurada:
+            oraciones.append(restaurada)
+    return oraciones
+
+
+def limpiar_ruido_redaccion(texto):
+    """Limpia markdown crudo, menciones accidentales a IMG_URL y espacios sobrantes."""
+    if not texto:
+        return ""
+    limpio = texto.replace("IMG_URL:", "").replace("\r\n", "\n").replace("\r", "\n")
+    # Quitar negritas/cursivas markdown que Instagram/Facebook muestran como asteriscos literales
+    limpio = re.sub(r"\*\*(.+?)\*\*", r"\1", limpio)
+    limpio = re.sub(r"__(.+?)__", r"\1", limpio)
+    limpio = re.sub(r"^#{1,3}\s+", "", limpio, flags=re.MULTILINE)
+    # Quitar URLs accidentales en el cuerpo
+    limpio = re.sub(r"https?://\S+", "", limpio)
+    # Normalizar líneas vacías (máximo 1 línea en blanco entre párrafos)
+    lineas = [re.sub(r"[ \t]+", " ", ln).strip() for ln in limpio.split("\n")]
+    limpio = "\n".join(lineas)
+    limpio = re.sub(r"\n{3,}", "\n\n", limpio).strip()
+    return limpio
+
+
+def asegurar_puntuacion_final(texto):
+    t = (texto or "").strip()
+    if not t:
+        return ""
+    if t[-1] in ".!?…\"'”»":
+        return t
+    return t + "."
+
+
+def recortar_oracion_limpia(oracion, max_u16):
+    """
+    Solo para casos extremos donde una sola oración supera el presupuesto completo:
+    recorta en la última pausa lógica (punto y coma, coma, raya) o límite de palabra.
+    Nunca corta una palabra a la mitad.
+    """
+    t = (oracion or "").strip()
+    if longitud_telegram(t) <= max_u16:
+        return asegurar_puntuacion_final(t)
+
+    # Buscar el prefijo que cabe dejando espacio para "..."
+    palabras = t.split()
+    acumulado = []
+    for pal in palabras:
+        prueba = " ".join(acumulado + [pal]) + "..."
+        if longitud_telegram(prueba) <= max_u16:
+            acumulado.append(pal)
+        else:
+            break
+
+    candidato = " ".join(acumulado).rstrip(" ,;:-–—(")
+    if not candidato:
+        return ""
+
+    # Si hay una pausa natural (coma/punto y coma/raya) en el último 30% del recorte, cortar ahí
+    for sep in ("; ", " — ", " - ", ", "):
+        pos = candidato.rfind(sep)
+        if pos >= int(len(candidato) * 0.65):
+            candidato = candidato[:pos].rstrip(" ,;:-–—")
+            break
+
+    return candidato + "..."
+
+
+def empaquetar_oraciones_en_parrafos(oraciones, max_u16, max_parrafos=2):
+    """
+    Selecciona únicamente oraciones completas que quepan dentro de max_u16
+    y las distribuye en 1 o 2 párrafos limpios y equilibrados.
+    """
+    elegidas = []
+    for oracion in oraciones:
+        o = asegurar_puntuacion_final(oracion)
+        if not o:
+            continue
+        prueba_lista = elegidas + [o]
+        bloque_prueba = _formatear_parrafos(prueba_lista, max_parrafos=max_parrafos)
+        if longitud_telegram(bloque_prueba) <= max_u16:
+            elegidas.append(o)
+            if len(elegidas) >= 4:
+                break
+        elif not elegidas:
+            # La primera oración sola excede todo el presupuesto: recorte limpio por cláusula/palabra
+            recortada = recortar_oracion_limpia(o, max_u16)
+            if recortada:
+                elegidas.append(recortada)
+            break
+        else:
+            break
+
+    return _formatear_parrafos(elegidas, max_parrafos=max_parrafos)
+
+
+def _formatear_parrafos(oraciones, max_parrafos=2):
+    if not oraciones:
+        return ""
+    if max_parrafos <= 1 or len(oraciones) == 1:
+        return " ".join(oraciones)
+    if len(oraciones) == 2:
+        return f"{oraciones[0]}\n\n{oraciones[1]}"
+    if len(oraciones) == 3:
+        return f"{oraciones[0]}\n\n{oraciones[1]} {oraciones[2]}"
+    mitad = len(oraciones) // 2
+    return f"{' '.join(oraciones[:mitad])}\n\n{' '.join(oraciones[mitad:])}"
+
+
+def ajustar_copy_a_limite(texto, max_u16):
+    """
+    Ajusta cualquier copy (de IA o editorial) para que quepa estrictamente en max_u16
+    SIN cortar jamás a mitad de palabra ni perder el gancho, la pregunta o los hashtags.
+    """
+    limpio = limpiar_ruido_redaccion(texto)
+    if not limpio:
+        return ""
+
+    parrafos = [p.strip() for p in re.split(r"\n\s*\n", limpio) if p.strip()]
+    if not parrafos:
+        return ""
+
+    # Identificar bloques estructurales (hashtags al final, pregunta antes de hashtags, gancho al inicio)
+    hashtags = ""
+    if parrafos and re.match(r"^(?:#[\wÁÉÍÓÚÑáéíóúñ]+\s*)+$", parrafos[-1]):
+        hashtags = parrafos.pop()
+
+    pregunta = ""
+    if parrafos and ("?" in parrafos[-1] or "👇" in parrafos[-1]) and len(parrafos) >= 2:
+        pregunta = parrafos.pop()
+
+    gancho = parrafos.pop(0) if parrafos else ""
+    cuerpo_parrafos = parrafos
+
+    # Limpiar posible oración truncada al final del último párrafo del cuerpo (ej. corte por max_tokens)
+    oraciones_cuerpo = []
+    for p in cuerpo_parrafos:
+        oraciones_cuerpo.extend(dividir_oraciones_espanol(p))
+    if oraciones_cuerpo and oraciones_cuerpo[-1][-1] not in ".!?…\"'”»":
+        if len(oraciones_cuerpo) > 1:
+            oraciones_cuerpo.pop()
+        else:
+            oraciones_cuerpo[0] = asegurar_puntuacion_final(oraciones_cuerpo[0])
+
+    # Si ya cabe íntegro (y sin oraciones rotas), reconstruir preservando párrafos originales
+    reconstruido_cuerpo = "\n\n".join(cuerpo_parrafos)
+    if oraciones_cuerpo and cuerpo_parrafos and cuerpo_parrafos[-1][-1] not in ".!?…\"'”»":
+        reconstruido_cuerpo = _formatear_parrafos(oraciones_cuerpo, max_parrafos=2)
+
+    partes_iniciales = [x for x in (gancho, reconstruido_cuerpo, pregunta, hashtags) if x]
+    candidato_completo = "\n\n".join(partes_iniciales)
+    if longitud_telegram(candidato_completo) <= max_u16:
+        return candidato_completo
+
+    # Preservar gancho + pregunta + hashtags y reempaquetar el cuerpo SOLO con oraciones completas
+    fijos = [x for x in (gancho, pregunta, hashtags) if x]
+    u16_fijos = longitud_telegram("\n\n".join(fijos))
+    # Espacio extra para el separador "\n\n" que agrega el cuerpo
+    presupuesto_cuerpo = max_u16 - u16_fijos - (2 if fijos else 0)
+
+    if presupuesto_cuerpo >= 90 and oraciones_cuerpo:
+        cuerpo_ajustado = empaquetar_oraciones_en_parrafos(oraciones_cuerpo, presupuesto_cuerpo, max_parrafos=2)
+        partes = [x for x in (gancho, cuerpo_ajustado, pregunta, hashtags) if x]
+        resultado = "\n\n".join(partes)
+        if longitud_telegram(resultado) <= max_u16:
+            return resultado
+
+    # Si aún falta espacio, acortar la pregunta a una versión breve antes de sacrificar contenido
+    if pregunta:
+        pregunta_corta = "¿Qué opinas? Te leemos 👇"
+        fijos_c = [x for x in (gancho, pregunta_corta, hashtags) if x]
+        presupuesto_c = max_u16 - longitud_telegram("\n\n".join(fijos_c)) - 2
+        if presupuesto_c >= 80 and oraciones_cuerpo:
+            cuerpo_ajustado = empaquetar_oraciones_en_parrafos(oraciones_cuerpo, presupuesto_c, max_parrafos=2)
+            partes = [x for x in (gancho, cuerpo_ajustado, pregunta_corta, hashtags) if x]
+            resultado = "\n\n".join(partes)
+            if longitud_telegram(resultado) <= max_u16:
+                return resultado
+
+    # Último resguardo: gancho + cuerpo ajustado + hashtags (siempre dentro del límite)
+    fijos_min = [x for x in (gancho, hashtags) if x]
+    presupuesto_min = max_u16 - longitud_telegram("\n\n".join(fijos_min)) - (2 if fijos_min else 0)
+    if presupuesto_min >= 60 and oraciones_cuerpo:
+        cuerpo_ajustado = empaquetar_oraciones_en_parrafos(oraciones_cuerpo, presupuesto_min, max_parrafos=1)
+        partes = [x for x in (gancho, cuerpo_ajustado, hashtags) if x]
+        resultado = "\n\n".join(partes)
+        if longitud_telegram(resultado) <= max_u16:
+            return resultado
+
+    return recortar_oracion_limpia("\n\n".join(fijos_min), max_u16)
+
+
+def _elegir_estilo_editorial(titular_limpio, contexto, categoria):
+    """Elige emoji inicial, pregunta de debate y hashtags acordes al tema real."""
+    norm = normalizar_texto(f"{titular_limpio} {contexto[:350]}")
+
+    if any(p in norm for p in ("alerta roja", "alerta sanitaria", "emergencia", "incendio", "sismo", "terremoto", "derrame", "corte de luz", "corte de agua", "ataque incendiario")):
+        emoji = "🚨"
+        pregunta = "¿Cómo ves el manejo de esta emergencia? Te leemos 👇"
+        tag_extra = "#EmergenciaChile"
+    elif any(p in norm for p in ("fiscalia", "prision preventiva", "formaliza", "corte suprema", "tribunal", "carabineros", "pdi", "detenido", "imputado", "condena", "caso audio", "corrupcion")):
+        emoji = "⚖️"
+        pregunta = "¿Qué te parece esta decisión judicial? Deja tu opinión 👇"
+        tag_extra = "#JusticiaChile"
+    elif any(p in norm for p in ("congreso", "senado", "diputado", "reforma", "proyecto de ley", "ley de 40 horas", "acusacion constitucional")):
+        emoji = "🏛️"
+        pregunta = "¿Estás a favor o en contra de esta medida? Comenta 👇"
+        tag_extra = "#CongresoChile"
+    elif any(p in norm for p in ("empleo", "desempleo", "sueldo", "pension", "subsidio", "bono", "inflacion", "ipc", "isapre", "fonasa")):
+        emoji = "🇨🇱"
+        pregunta = "¿Cómo crees que impacta esto a las familias en Chile? Te leemos 👇"
+        tag_extra = "#EconomiaChile"
+    elif categoria == "POLÍTICA":
+        emoji = "🏛️"
+        pregunta = "¿Qué opinas sobre esta postura? Te leemos en los comentarios 👇"
+        tag_extra = "#PoliticaChile"
+    else:
+        emoji = "🇨🇱"
+        pregunta = "¿Qué opinas de esta noticia? Te leemos en los comentarios 👇"
+        tag_extra = "#ActualidadChile"
+
+    hashtags = f"#Chile #NoticiasChile {tag_extra} #Revuelvo"
+    return emoji, pregunta, hashtags
+
+
+def construir_copy_editorial(titular_limpio, contexto, categoria="NACIONAL", max_chars=870):
+    """
+    Redacta un post periodístico limpio, fluido y 100% completo sin necesidad de API externa:
+    - Evita repetir el titular en el primer párrafo
+    - Selecciona solo oraciones completas que calcen exactamente en el límite de Telegram
+    - Mantiene siempre gancho, desarrollo en 2 párrafos, pregunta de debate y hashtags
+    """
+    emoji, pregunta, hashtags = _elegir_estilo_editorial(titular_limpio, contexto, categoria)
+    gancho = f"{emoji} {asegurar_puntuacion_final(titular_limpio)}"
+
+    tokens_titular = extraer_tokens_clave(titular_limpio)
+    oraciones_crudas = dividir_oraciones_espanol(contexto)
+
+    oraciones_validas = []
+    for oracion in oraciones_crudas:
+        o = limpiar_ruido_redaccion(oracion)
+        if len(o) < 35:
+            continue
+        # Evitar repetir casi literalmente el titular en el primer párrafo
+        tokens_o = extraer_tokens_clave(o)
+        if tokens_titular and tokens_o:
+            solapamiento = len(tokens_titular & tokens_o) / max(1, len(tokens_o))
+            if solapamiento >= 0.78 and len(o) <= len(titular_limpio) + 30:
+                continue
+        oraciones_validas.append(o)
+
+    fijos_u16 = longitud_telegram(f"{gancho}\n\n{pregunta}\n\n{hashtags}")
+    presupuesto_cuerpo = max(120, max_chars - fijos_u16 - 2)
+
+    if oraciones_validas:
+        cuerpo = empaquetar_oraciones_en_parrafos(oraciones_validas, presupuesto_cuerpo, max_parrafos=2)
+    else:
+        cuerpo = ""
+
+    partes = [x for x in (gancho, cuerpo, pregunta, hashtags) if x]
+    return ajustar_copy_a_limite("\n\n".join(partes), max_chars)
+
+
+def parafrasear_para_redes(titular_limpio, texto_articulo, categoria="NACIONAL", max_chars=870, resumen_rss=""):
+    contexto = (texto_articulo or "").strip() or (resumen_rss or "").strip() or titular_limpio
+    objetivo_ia = max(480, max_chars - 50)
+
     if API_KEY_NOTICIAS:
         try:
             resp = requests.post(
@@ -1447,20 +1795,24 @@ def parafrasear_para_redes(titular_limpio, texto_articulo, categoria="NACIONAL")
                 },
                 json={
                     "model": "llama-3.3-70b-versatile",
-                    "temperature": 0.65,
+                    "temperature": 0.55,
+                    "max_tokens": 340,
                     "messages": [
                         {
                             "role": "system",
                             "content": (
                                 "Eres editor jefe de redes sociales para un medio noticioso chileno en Instagram y Facebook (Revuelvo). "
                                 "Redacta el texto completo de la publicación parafraseando la noticia con palabras propias, tono periodístico ágil, "
-                                "cercano e informativo. Incluye todos los datos clave que aparezcan en el texto (cifras, precios, fechas, comunas, "
-                                "autoridades o consecuencias). Prohibido mencionar otros medios o poner enlaces.\n\n"
-                                "Estructura obligatoria:\n"
-                                "1) Línea inicial con emoji + gancho informativo potente (1 oración).\n"
-                                "2) Cuerpo de 2 párrafos cortos con el desarrollo y los datos concretos de la noticia.\n"
-                                "3) Pregunta directa para generar debate en los comentarios.\n"
-                                "4) 4 hashtags relevantes de Chile (#Chile #NoticiasChile ...)."
+                                "claro, cercano e informativo. Incluye los datos clave más relevantes (cifras, fechas, comunas, autoridades o consecuencias). "
+                                "Prohibido mencionar otros medios, poner enlaces o usar formato markdown (no uses **asteriscos** ni # encabezados).\n\n"
+                                f"LÍMITE ESTRICTO DE LONGITUD: El texto completo (incluyendo título, párrafos, pregunta y hashtags) "
+                                f"DEBE medir entre 480 y {objetivo_ia} caracteres y NUNCA superar {max_chars} caracteres. "
+                                "Todas las oraciones deben cerrar con punto final completo.\n\n"
+                                "Estructura obligatoria (separada por una línea en blanco):\n"
+                                "1) Línea inicial con 1 emoji acorde al tema + gancho informativo potente (1 oración breve).\n"
+                                "2) Cuerpo de 2 párrafos cortos y concretos (2 a 3 líneas cada uno) con el desarrollo de la noticia.\n"
+                                "3) 1 pregunta breve y directa para generar debate en comentarios.\n"
+                                "4) 4 hashtags relevantes de Chile (#Chile #NoticiasChile ... #Revuelvo)."
                             ),
                         },
                         {
@@ -1474,26 +1826,20 @@ def parafrasear_para_redes(titular_limpio, texto_articulo, categoria="NACIONAL")
             resp.raise_for_status()
             contenido = resp.json()["choices"][0]["message"]["content"].strip()
             if contenido:
-                contenido = contenido.replace("IMG_URL:", "").strip()
-                return contenido[:820]
+                ajustado = ajustar_copy_a_limite(contenido, max_chars)
+                if ajustado:
+                    return ajustado
         except Exception as e:
             print(f"Error en API parafraseo: {type(e).__name__}")
 
-    oraciones = [s.strip() for s in re.split(r"(?<=[.!?])\s+", contexto) if len(s.strip()) > 35]
-    cuerpo = "\n\n".join(oraciones[:3]) if oraciones else titular_limpio
-    tag_cat = "#PoliticaChile" if categoria == "POLÍTICA" else "#ActualidadChile"
-    return (
-        f"🚨 {titular_limpio}\n\n"
-        f"{cuerpo[:520]}\n\n"
-        f"¿Qué opinas de esta noticia? Te leemos en los comentarios 👇\n\n"
-        f"#Chile #NoticiasChile {tag_cat} #Revuelvo"
-    )
+    return construir_copy_editorial(titular_limpio, contexto, categoria=categoria, max_chars=max_chars)
 
 
 def enviar_telegram_con_foto(imagen_bytes, copy_texto, url_publica):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     url_limpia = url_publica.strip()
-    copy_limpio = copy_texto.replace("IMG_URL:", "").strip()
+    max_copy = calcular_presupuesto_caption(url_limpia)
+    copy_final = ajustar_copy_a_limite(copy_texto, max_copy)
 
     imagen_bytes.seek(0)
     files = {"photo": ("post_revuelvo.jpg", imagen_bytes, "image/jpeg")}
@@ -1506,8 +1852,7 @@ def enviar_telegram_con_foto(imagen_bytes, copy_texto, url_publica):
         ]
     }
     sufijo_url = f"\n\nIMG_URL: {url_limpia}"
-    max_copy = 1020 - len(sufijo_url)
-    caption_final = f"{copy_limpio[:max_copy].rstrip()}{sufijo_url}"
+    caption_final = f"{copy_final}{sufijo_url}"
 
     data = {
         "chat_id": CHAT_ID,
@@ -1515,7 +1860,7 @@ def enviar_telegram_con_foto(imagen_bytes, copy_texto, url_publica):
         "reply_markup": json.dumps(botones),
     }
     resp = requests.post(url, data=data, files=files, timeout=25)
-    print(f"Telegram status: {resp.status_code}")
+    print(f"Telegram status: {resp.status_code} (caption_u16={longitud_telegram(caption_final)})")
     resp.raise_for_status()
 
 
@@ -1560,6 +1905,9 @@ def procesar_candidata(cand, categoria):
             print(f"Descartada por contenido de cine/espectáculos en cuerpo: {titulo_limpio}")
             return False
 
+    resumen_rss = re.sub(r"<[^>]+>", " ", getattr(item, "summary", "") or "")
+    resumen_rss = re.sub(r"\s+", " ", resumen_rss).strip()
+
     imagen_post = generar_post_imagen(foto_final, titulo_limpio, categoria)
     try:
         url_publica, proveedor = subir_imagen_confiable(imagen_post)
@@ -1567,7 +1915,14 @@ def procesar_candidata(cand, categoria):
             print(f"Descartada porque ningún host devolvió URL JPEG verificada: {titulo_limpio}")
             return False
 
-        copy_parafraseado = parafrasear_para_redes(titulo_limpio, texto_articulo, categoria)
+        presupuesto_copy = calcular_presupuesto_caption(url_publica)
+        copy_parafraseado = parafrasear_para_redes(
+            titulo_limpio,
+            texto_articulo,
+            categoria=categoria,
+            max_chars=presupuesto_copy,
+            resumen_rss=resumen_rss,
+        )
         enviar_telegram_con_foto(imagen_post, copy_parafraseado, url_publica)
         print(f"Enviada [{categoria}] ({proveedor}): {titulo_limpio}")
         return True
