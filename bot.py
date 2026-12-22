@@ -171,7 +171,11 @@ PATRONES_CINE_ENTRETENCION = re.compile(
     r"sinfonica|orquesta|pianista|violinista|opera|ballet|teatro|obra de teatro|"
     r"feria del libro|furia del libro|novela literaria|poeta|poesia|exposicion de arte|"
     r"horoscopo|signo zodiacal|astrologia|tarot|receta|recetas|gastronomia|restaurante|"
-    r"influencer|tiktoker|youtuber|viral de tiktok|reto viral|memes|panorama|panoramas"
+    r"influencer|tiktoker|youtuber|viral de tiktok|reto viral|memes|panorama|panoramas|"
+    r"hablemos de amor|amor de verano|amores de verano|vida en pareja|consejos de pareja|"
+    r"relaciones de pareja|infidelidad|revolucion sexual|sexualidad|autoayuda|psicoanalista|"
+    r"habitos alimenticios|bajar de peso|menor peso|sueno mas reparador|dormir mejor|"
+    r"harry potter|cultura pop|moda|belleza|maquillaje|skincare|decoracion del hogar"
     r")\b",
     re.IGNORECASE,
 )
@@ -180,9 +184,10 @@ PATRONES_RELLENO_Y_SERVICIO = re.compile(
     r"("
     r"donde y a que hora ver|a que hora juega|en vivo:|minuto a minuto|"
     r"asi funciona la red de metro|como funcionara el metro|pronostico del tiempo|"
-    r"el tiempo hoy|tiempo en santiago|resultados del kino|resultados del loto|"
+    r"pronostico para las fiestas|el tiempo hoy|tiempo en santiago|resultados del kino|resultados del loto|"
     r"polla chilena|efemerides|santoral|carta al director|cartas al director|"
-    r"columna de opinion|horoscopo de hoy|feriados de \d{4}|cambio de hora"
+    r"columna de opinion|horoscopo de hoy|feriados de \d{4}|cambio de hora|"
+    r"un ano buscando trabajo"
     r")",
     re.IGNORECASE,
 )
