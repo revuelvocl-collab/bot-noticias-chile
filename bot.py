@@ -586,87 +586,96 @@ def generar_contenido_editorial(titular_limpio, texto_articulo, fuente=""):
     categoria_def = detectar_categoria(titular_limpio, fuente)
 
     if API_KEY_NOTICIAS:
-        for intento in range(2):
-            try:
-                resp = requests.post(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {API_KEY_NOTICIAS}",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "model": "llama-3.3-70b-versatile",
-                        "temperature": 0.65,
-                        "max_tokens": 550,
-                        "response_format": {"type": "json_object"},
-                        "messages": [
-                            {
-                                "role": "system",
-                                "content": (
-                                    "Eres editor jefe de un medio noticioso chileno de alto alcance en Instagram y Facebook (Revuelvo). "
-                                    "Debes responder ÚNICAMENTE un JSON válido con las claves: "
-                                    "`es_nacional_o_politica` (boolean), `categoria` (string), `titular_imagen` (string), `copy_redes` (string).\n\n"
-                                    "REGLA ESTRICTA DE FILTRO (`es_nacional_o_politica`):\n"
-                                    "- Devuelve `true` SOLO si la noticia trata sobre actualidad nacional de Chile o política chilena "
-                                    "(gobierno, congreso, leyes, economía/bolsillo en Chile, seguridad/policial en Chile, servicios públicos, "
-                                    "transporte, salud, educación o emergencias en Chile).\n"
-                                    "- Devuelve `false` si trata sobre deportes/fútbol/tenis, conciertos/recitales/música, películas/cine/series/TV, "
-                                    "farándula, espectáculos, tecnología/videojuegos, horóscopo, o noticias internacionales sin impacto directo en Chile.\n\n"
-                                    "CATEGORÍA (`categoria`):\n"
-                                    "- Elige exactamente una de: \"POLÍTICA\", \"NACIONAL\", \"ECONOMÍA\", \"ACTUALIDAD\".\n\n"
-                                    "TITULAR PARA LA IMAGEN (`titular_imagen`):\n"
-                                    "- Reescribe el titular para hacerlo mucho más llamativo, directo y de alto impacto para redes sociales, "
-                                    "sin mentir ni inventar datos.\n"
-                                    "- Máximo 10 palabras (ideal 6 a 9 palabras, máx 65 caracteres) para que se lea gigante en la foto.\n"
-                                    "- Usa verbos fuertes, foco en cómo afecta a la gente o tensión política/social (ej: \"GOLPE AL BOLSILLO: ...\", "
-                                    "\"TENSIÓN EN EL CONGRESO: ...\", \"URGENTE EN CHILE: ...\"). Sin emojis ni comillas.\n\n"
-                                    "TEXTO DE LA PUBLICACIÓN (`copy_redes`):\n"
-                                    "- Parafrasea con palabras propias, tono ágil, cercano e informativo, con todos los datos concretos "
-                                    "(cifras, montos, fechas, comunas, autoridades o consecuencias). Prohibido mencionar otros medios o poner enlaces.\n"
-                                    "- IMPORTANTE: El texto completo de `copy_redes` debe ser conciso (MÁXIMO 750 caracteres en total, incluyendo hashtags) "
-                                    "y terminar siempre con oraciones completas.\n"
-                                    "- Estructura obligatoria:\n"
-                                    "  1) Línea inicial con emoji + gancho potente que detenga el scroll (1 oración).\n"
-                                    "  2) 2 párrafos cortos y claros con el desarrollo y datos clave.\n"
-                                    "  3) Pregunta directa que invite a opinar y debatir en los comentarios.\n"
-                                    "  4) 4 hashtags relevantes de Chile (#Chile #NoticiasChile ...)."
-                                ),
-                            },
-                            {
-                                "role": "user",
-                                "content": f"Titular original: {titular_limpio}\n\nTexto completo de la noticia:\n{contexto}",
-                            },
-                        ],
-                    },
-                    timeout=25,
-                )
-                if resp.status_code == 429 and intento == 0:
-                    time.sleep(3)
-                    continue
-                resp.raise_for_status()
-                raw_json = resp.json()["choices"][0]["message"]["content"].strip()
-                data = json.loads(raw_json)
+        modelos_groq = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+        for modelo in modelos_groq:
+            for intento in range(2):
+                try:
+                    resp = requests.post(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {API_KEY_NOTICIAS}",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "model": modelo,
+                            "temperature": 0.65,
+                            "max_completion_tokens": 1200,
+                            "reasoning_effort": "low",
+                            "include_reasoning": False,
+                            "response_format": {"type": "json_object"},
+                            "messages": [
+                                {
+                                    "role": "system",
+                                    "content": (
+                                        "Eres editor jefe de un medio noticioso chileno de alto alcance en Instagram y Facebook (Revuelvo). "
+                                        "Debes responder ÚNICAMENTE un JSON válido con las claves: "
+                                        "`es_nacional_o_politica` (boolean), `categoria` (string), `titular_imagen` (string), `copy_redes` (string).\n\n"
+                                        "REGLA ESTRICTA DE FILTRO (`es_nacional_o_politica`):\n"
+                                        "- Devuelve `true` SOLO si la noticia trata sobre actualidad nacional de Chile o política chilena "
+                                        "(gobierno, congreso, leyes, economía/bolsillo en Chile, seguridad/policial en Chile, servicios públicos, "
+                                        "transporte, salud, educación o emergencias en Chile).\n"
+                                        "- Devuelve `false` si trata sobre deportes/fútbol/tenis, conciertos/recitales/música, películas/cine/series/TV, "
+                                        "farándula, espectáculos, tecnología/videojuegos, horóscopo, o noticias internacionales sin impacto directo en Chile.\n\n"
+                                        "CATEGORÍA (`categoria`):\n"
+                                        "- Elige exactamente una de: \"POLÍTICA\", \"NACIONAL\", \"ECONOMÍA\", \"ACTUALIDAD\".\n\n"
+                                        "TITULAR PARA LA IMAGEN (`titular_imagen`):\n"
+                                        "- Reescribe el titular para hacerlo mucho más llamativo, directo y de alto impacto para redes sociales, "
+                                        "sin mentir ni inventar datos.\n"
+                                        "- Máximo 10 palabras (ideal 6 a 9 palabras, máx 65 caracteres) para que se lea gigante en la foto.\n"
+                                        "- Usa verbos fuertes, foco en cómo afecta a la gente o tensión política/social (ej: \"GOLPE AL BOLSILLO: ...\", "
+                                        "\"TENSIÓN EN EL CONGRESO: ...\", \"URGENTE EN CHILE: ...\"). Sin emojis ni comillas.\n\n"
+                                        "TEXTO DE LA PUBLICACIÓN (`copy_redes`):\n"
+                                        "- Parafrasea con palabras propias, tono ágil, cercano e informativo, con todos los datos concretos "
+                                        "(cifras, montos, fechas, comunas, autoridades o consecuencias). Prohibido mencionar otros medios o poner enlaces.\n"
+                                        "- IMPORTANTE: El texto completo de `copy_redes` debe ser conciso (MÁXIMO 750 caracteres en total, incluyendo hashtags) "
+                                        "y terminar siempre con oraciones completas.\n"
+                                        "- Estructura obligatoria:\n"
+                                        "  1) Línea inicial con emoji + gancho potente que detenga el scroll (1 oración).\n"
+                                        "  2) 2 párrafos cortos y claros con el desarrollo y datos clave.\n"
+                                        "  3) Pregunta directa que invite a opinar y debatir en los comentarios.\n"
+                                        "  4) 4 hashtags relevantes de Chile (#Chile #NoticiasChile ...)."
+                                    ),
+                                },
+                                {
+                                    "role": "user",
+                                    "content": f"Titular original: {titular_limpio}\n\nTexto completo de la noticia:\n{contexto}",
+                                },
+                            ],
+                        },
+                        timeout=25,
+                    )
+                    if resp.status_code == 429 and intento == 0:
+                        time.sleep(3)
+                        continue
+                    if resp.status_code == 404:
+                        print(f"Modelo {modelo} no disponible en Groq (404), probando respaldo...")
+                        break
+                    if not resp.ok:
+                        print(f"Error HTTP en API editorial ({modelo}): {resp.status_code} - {resp.text[:200]}")
+                    resp.raise_for_status()
+                    raw_json = resp.json()["choices"][0]["message"]["content"].strip()
+                    data = json.loads(raw_json)
 
-                es_valida = bool(data.get("es_nacional_o_politica", True))
-                cat = str(data.get("categoria", categoria_def)).strip().upper()
-                if cat not in ("POLÍTICA", "NACIONAL", "ECONOMÍA", "ACTUALIDAD"):
-                    cat = categoria_def
+                    es_valida = bool(data.get("es_nacional_o_politica", True))
+                    cat = str(data.get("categoria", categoria_def)).strip().upper()
+                    if cat not in ("POLÍTICA", "NACIONAL", "ECONOMÍA", "ACTUALIDAD"):
+                        cat = categoria_def
 
-                titular_img = re.sub(r"\s+", " ", str(data.get("titular_imagen", "")).strip()).strip("\"'")
-                if not titular_img or len(titular_img) < 12:
-                    titular_img = titular_limpio
+                    titular_img = re.sub(r"\s+", " ", str(data.get("titular_imagen", "")).strip()).strip("\"'")
+                    if not titular_img or len(titular_img) < 12:
+                        titular_img = titular_limpio
 
-                copy_txt = str(data.get("copy_redes", "")).strip()
-                if copy_txt:
-                    return {
-                        "es_nacional_o_politica": es_valida,
-                        "categoria": cat,
-                        "titular_imagen": recortar_limpio(titular_img, 95),
-                        "copy_redes": recortar_limpio(copy_txt, 880),
-                    }
-            except Exception as e:
-                print(f"Error en API editorial (intento {intento + 1}): {type(e).__name__}: {e}")
-                break
+                    copy_txt = str(data.get("copy_redes", "")).strip()
+                    if copy_txt:
+                        return {
+                            "es_nacional_o_politica": es_valida,
+                            "categoria": cat,
+                            "titular_imagen": recortar_limpio(titular_img, 95),
+                            "copy_redes": recortar_limpio(copy_txt, 880),
+                        }
+                except Exception as e:
+                    print(f"Error en API editorial ({modelo}, intento {intento + 1}): {type(e).__name__}: {e}")
+                    break
 
     oraciones = [s.strip() for s in re.split(r"(?<=[.!?])\s+", contexto) if len(s.strip()) > 35]
     cierre = "\n\n¿Qué opinas de esto? Te leemos en los comentarios 👇\n\n#Chile #NoticiasChile #Actualidad #Revuelvo"
