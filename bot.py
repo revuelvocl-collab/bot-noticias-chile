@@ -619,21 +619,28 @@ def generar_contenido_editorial(titular_limpio, texto_articulo, fuente=""):
                                         "CATEGORÍA (`categoria`):\n"
                                         "- Elige exactamente una de: \"POLÍTICA\", \"NACIONAL\", \"ECONOMÍA\", \"ACTUALIDAD\".\n\n"
                                         "TITULAR PARA LA IMAGEN (`titular_imagen`):\n"
-                                        "- Reescribe el titular para hacerlo mucho más llamativo, directo y de alto impacto para redes sociales, "
-                                        "sin mentir ni inventar datos.\n"
-                                        "- Máximo 10 palabras (ideal 6 a 9 palabras, máx 65 caracteres) para que se lea gigante en la foto.\n"
-                                        "- Usa verbos fuertes, foco en cómo afecta a la gente o tensión política/social (ej: \"GOLPE AL BOLSILLO: ...\", "
-                                        "\"TENSIÓN EN EL CONGRESO: ...\", \"URGENTE EN CHILE: ...\"). Sin emojis ni comillas.\n\n"
+                                        "- Se imprime en tipografía condensada gigante (Anton) sobre 2 a 3 líneas cortas en la foto.\n"
+                                        "- Reescribe el titular para hacerlo directo y de alto impacto, sin mentir ni inventar datos.\n"
+                                        "- ESTRICTO: entre 5 y 8 palabras (ideal 35 a 52 caracteres, máximo 58 caracteres) para que quede en 2 o 3 líneas grandes sin achicar la letra.\n"
+                                        "- Usa verbos fuertes y foco en la gente o tensión (ej: \"GOLPE AL BOLSILLO POR ALZA DE LUZ\", "
+                                        "\"TENSIÓN EN EL CONGRESO POR REFORMA\", \"ALERTA EN SANTIAGO POR CORTE DE AGUA\").\n"
+                                        "- Sin emojis, sin comillas y sin punto final.\n\n"
                                         "TEXTO DE LA PUBLICACIÓN (`copy_redes`):\n"
                                         "- Parafrasea con palabras propias, tono ágil, cercano e informativo, con todos los datos concretos "
                                         "(cifras, montos, fechas, comunas, autoridades o consecuencias). Prohibido mencionar otros medios o poner enlaces.\n"
+                                        "- Adapta el emoji inicial y el enfoque según la categoría:\n"
+                                        "  * ECONOMÍA: inicia con 💰 o 📉 y enfócate en cuánto sube/baja, montos o a quién beneficia/afecta en el bolsillo.\n"
+                                        "  * POLÍTICA: inicia con ⚖️ o 🏛️ y enfócate en el conflicto, votación, proyecto de ley o impacto institucional.\n"
+                                        "  * ACTUALIDAD (seguridad/emergencias): inicia con 🚨 y enfócate en comuna/región, afectados, operativos o alertas.\n"
+                                        "  * NACIONAL: inicia con 🇨🇱 o 📢 y enfócate en cómo impacta la vida diaria en Chile.\n"
                                         "- IMPORTANTE: El texto completo de `copy_redes` debe ser conciso (MÁXIMO 750 caracteres en total, incluyendo hashtags) "
                                         "y terminar siempre con oraciones completas.\n"
                                         "- Estructura obligatoria:\n"
-                                        "  1) Línea inicial con emoji + gancho potente que detenga el scroll (1 oración).\n"
+                                        "  1) Línea inicial con el emoji de la categoría + gancho potente que detenga el scroll (1 oración).\n"
                                         "  2) 2 párrafos cortos y claros con el desarrollo y datos clave.\n"
                                         "  3) Pregunta directa que invite a opinar y debatir en los comentarios.\n"
-                                        "  4) 4 hashtags relevantes de Chile (#Chile #NoticiasChile ...)."
+                                        "  4) Exactamente 4 hashtags: `#Chile #NoticiasChile` + 2 hashtags dinámicos y específicos del tema, institución o lugar "
+                                        "(ej: `#Bolsillo`, `#Congreso`, `#Valparaíso`, `#Mapocho`, `#Seguridad`)."
                                     ),
                                 },
                                 {
@@ -661,7 +668,7 @@ def generar_contenido_editorial(titular_limpio, texto_articulo, fuente=""):
                     if cat not in ("POLÍTICA", "NACIONAL", "ECONOMÍA", "ACTUALIDAD"):
                         cat = categoria_def
 
-                    titular_img = re.sub(r"\s+", " ", str(data.get("titular_imagen", "")).strip()).strip("\"'")
+                    titular_img = re.sub(r"\s+", " ", str(data.get("titular_imagen", "")).strip()).strip("\"'.").strip()
                     if not titular_img or len(titular_img) < 12:
                         titular_img = titular_limpio
 
@@ -670,7 +677,7 @@ def generar_contenido_editorial(titular_limpio, texto_articulo, fuente=""):
                         return {
                             "es_nacional_o_politica": es_valida,
                             "categoria": cat,
-                            "titular_imagen": recortar_limpio(titular_img, 95),
+                            "titular_imagen": recortar_limpio(titular_img, 70),
                             "copy_redes": recortar_limpio(copy_txt, 880),
                         }
                 except Exception as e:
@@ -678,8 +685,15 @@ def generar_contenido_editorial(titular_limpio, texto_articulo, fuente=""):
                     break
 
     oraciones = [s.strip() for s in re.split(r"(?<=[.!?])\s+", contexto) if len(s.strip()) > 35]
+    emojis_cat = {
+        "ECONOMÍA": "💰",
+        "POLÍTICA": "🏛️",
+        "ACTUALIDAD": "🚨",
+        "NACIONAL": "🇨🇱",
+    }
+    emoji_ini = emojis_cat.get(categoria_def, "🚨")
     cierre = "\n\n¿Qué opinas de esto? Te leemos en los comentarios 👇\n\n#Chile #NoticiasChile #Actualidad #Revuelvo"
-    encabezado = f"🚨 {titular_limpio}\n\n"
+    encabezado = f"{emoji_ini} {titular_limpio}\n\n"
     espacio_cuerpo = max(220, 860 - len(encabezado) - len(cierre))
     cuerpo = construir_cuerpo_por_oraciones(oraciones, max_chars=espacio_cuerpo) or titular_limpio
     return {
