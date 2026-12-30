@@ -26,20 +26,8 @@ MAX_EDAD_HORAS = 24
 BORRADO_DIARIO_BASE = 50
 MULTIPLICADOR_ACORDE = 2  # Permite subir el cupo si en el día entran muchas noticias
 
-FEEDS = [
-    ("Cooperativa", "https://www.cooperativa.cl/noticias/site/tax/port/all/rss____1.xml"),
-    ("BioBioChile", "https://www.biobiochile.cl/lista/categorias/nacional/rss"),
-    ("T13", "https://www.t13.cl/rss/nacional"),
-    ("24Horas TVN", "https://www.24horas.cl/rss/nacional.xml"),
-    ("ADN Radio", "https://www.adnradio.cl/feed/"),
-    ("La Tercera", "https://www.latercera.com/arc/outboundfeeds/rss/?outputType=xml"),
-    ("CNN Chile", "https://www.cnnchile.com/feed/"),
-    ("El Mostrador", "https://www.elmostrador.cl/destacado/feed/"),
-    ("Google News 1h", "https://news.google.com/rss/search?q=(Chile+OR+pol%C3%ADtica+OR+gobierno+OR+congreso)+-f%C3%BAtbol+-concierto+-pel%C3%ADcula+when:1h&hl=es-419&gl=CL&ceid=CL:es-419"),
-    ("EMOL", "https://news.google.com/rss/search?q=site:emol.com+(nacional+OR+pol%C3%ADtica+OR+gobierno+OR+econom%C3%ADa)+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
-    ("Meganoticias", "https://news.google.com/rss/search?q=site:meganoticias.cl+(nacional+OR+pol%C3%ADtica+OR+gobierno)+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
-    ("CHV Noticias", "https://news.google.com/rss/search?q=site:chvnoticias.cl+(nacional+OR+pol%C3%ADtica+OR+gobierno)+when:2h&hl=es-419&gl=CL&ceid=CL:es-419"),
-]
+REVUELVO_URL = "https://revuelvo.cl"
+REVUELVO_DATA_URL = f"{REVUELVO_URL}/data.js"
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -704,7 +692,26 @@ def generar_contenido_editorial(titular_limpio, texto_articulo, fuente=""):
     }
 
 
-def enviar_telegram_con_foto(imagen_bytes, copy_texto, url_publica):
+def obtener_noticias_revuelvo():
+    url = f"{REVUELVO_DATA_URL}?v={int(time.time())}"
+    resp = requests.get(url, headers=HEADERS, timeout=20)
+    resp.raise_for_status()
+    texto = resp.text
+    marker = "window.INITIAL_ARTICLES"
+    idx_marker = texto.find(marker)
+    if idx_marker == -1:
+        raise ValueError("No se encontró INITIAL_ARTICLES en revuelvo.cl/data.js")
+    idx_inicio = texto.find("[", idx_marker)
+    idx_fin = texto.rfind("]")
+    if idx_inicio == -1 or idx_fin == -1 or idx_fin <= idx_inicio:
+        raise ValueError("Formato JSON inválido en revuelvo.cl/data.js")
+    data = json.loads(texto[idx_inicio : idx_fin + 1])
+    if not isinstance(data, list):
+        raise ValueError("INITIAL_ARTICLES no es una lista")
+    return data
+
+
+def enviar_telegram_con_foto(imagen_bytes, copy_texto, url_publica, url_noticia=""):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     imagen_bytes.seek(0)
     files = {"photo": ("post_revuelvo.jpg", imagen_bytes, "image/jpeg")}
@@ -716,7 +723,8 @@ def enviar_telegram_con_foto(imagen_bytes, copy_texto, url_publica):
             ]
         ]
     }
-    sufijo_url = f"\n\nIMG_URL: {url_publica}"
+    sufijo_link = f"\n\n📰 Lee la noticia completa acá:\n{url_noticia}" if url_noticia else ""
+    sufijo_url = f"{sufijo_link}\n\nIMG_URL: {url_publica}"
     max_copy = 1020 - len(sufijo_url)
     caption_final = f"{recortar_limpio(copy_texto, max_copy)}{sufijo_url}"
 
@@ -730,34 +738,44 @@ def enviar_telegram_con_foto(imagen_bytes, copy_texto, url_publica):
     resp.raise_for_status()
 
 
-def procesar_noticia(item, registro_imagenes, fuente=""):
-    link_raw = getattr(item, "link", "")
-    titulo_raw = getattr(item, "title", "")
-    if not link_raw or not titulo_raw:
+def procesar_noticia(articulo, registro_imagenes):
+    art_id = str(articulo.get("id", "")).strip()
+    titulo_raw = str(articulo.get("title", "")).strip()
+    if not art_id or not titulo_raw:
         return "omitir"
 
-    link_real = resolver_url_real(link_raw)
+    link_revuelvo = f"{REVUELVO_URL}/#{art_id}"
+    source_url = resolver_url_real(str(articulo.get("sourceUrl", "")).strip())
+    categoria_sitio = str(articulo.get("category", "")).strip()
     titulo_limpio = limpiar_titulo(titulo_raw)
 
-    if not es_noticia_nacional_o_politica(titulo_limpio, link_real, fuente):
+    if not es_noticia_nacional_o_politica(titulo_limpio, source_url, categoria_sitio):
         print(f"Descartada por tema fuera de foco (pre-filtro): {titulo_limpio}")
         return "descartar_permanente"
 
-    foto_rss = None
-    for enc in getattr(item, "enclosures", []) + getattr(item, "media_content", []):
-        href = enc.get("href") or enc.get("url")
-        foto_rss = descargar_imagen_valida(href)
-        if foto_rss:
-            break
+    foto_sitio = descargar_imagen_valida(str(articulo.get("image", "")).strip(), REVUELVO_URL)
 
-    foto_articulo, texto_articulo = extraer_datos_articulo(link_real)
-    foto_final = foto_rss or foto_articulo
+    contenido_lista = articulo.get("content") or []
+    if isinstance(contenido_lista, list):
+        texto_sitio = "\n".join(str(p).strip() for p in contenido_lista if str(p).strip())
+    else:
+        texto_sitio = str(contenido_lista).strip()
+    if not texto_sitio:
+        texto_sitio = str(articulo.get("summary", "")).strip()
+
+    foto_articulo = None
+    texto_articulo = ""
+    if (not foto_sitio or not texto_sitio) and source_url:
+        foto_articulo, texto_articulo = extraer_datos_articulo(source_url)
+
+    foto_final = foto_sitio or foto_articulo
+    texto_final = texto_sitio or texto_articulo
 
     if not foto_final:
         print(f"Descartada por falta de imagen real: {titulo_limpio}")
         return "omitir"
 
-    editorial = generar_contenido_editorial(titulo_limpio, texto_articulo, fuente)
+    editorial = generar_contenido_editorial(titulo_limpio, texto_final, categoria_sitio)
     if not editorial["es_nacional_o_politica"]:
         print(f"Descartada por filtro editorial IA (no nacional/política): {titulo_limpio}")
         return "descartar_permanente"
@@ -775,7 +793,7 @@ def procesar_noticia(item, registro_imagenes, fuente=""):
         return "omitir"
 
     try:
-        enviar_telegram_con_foto(imagen_post, editorial["copy_redes"], url_publica)
+        enviar_telegram_con_foto(imagen_post, editorial["copy_redes"], url_publica, link_revuelvo)
         registro_imagenes.setdefault("items", []).append(
             {
                 "url": url_publica,
@@ -798,24 +816,26 @@ def revisar():
     nuevas = False
     contador_recibidas = 0
 
-    for fuente, url_feed in FEEDS:
-        try:
-            feed = feedparser.parse(url_feed)
-            for item in reversed(feed.entries[:2]):
-                link = getattr(item, "link", "")
-                if not link or link in enviadas:
-                    continue
-                resultado = procesar_noticia(item, registro_imagenes, fuente)
-                if resultado == "enviada":
-                    enviadas.add(link)
-                    nuevas = True
-                    contador_recibidas += 1
-                    time.sleep(3)
-                elif resultado == "descartar_permanente":
-                    enviadas.add(link)
-                    nuevas = True
-        except Exception as e:
-            print(f"Error en feed {fuente}: {type(e).__name__}")
+    try:
+        articulos = obtener_noticias_revuelvo()
+        for articulo in reversed(articulos[:10]):
+            art_id = str(articulo.get("id", "")).strip()
+            if not art_id:
+                continue
+            link_revuelvo = f"{REVUELVO_URL}/#{art_id}"
+            if link_revuelvo in enviadas:
+                continue
+            resultado = procesar_noticia(articulo, registro_imagenes)
+            if resultado == "enviada":
+                enviadas.add(link_revuelvo)
+                nuevas = True
+                contador_recibidas += 1
+                time.sleep(3)
+            elif resultado == "descartar_permanente":
+                enviadas.add(link_revuelvo)
+                nuevas = True
+    except Exception as e:
+        print(f"Error leyendo revuelvo.cl: {type(e).__name__}: {e}")
 
     limpieza_hecha = limpiar_imagenes_antiguas(registro_imagenes, contador_recibidas)
 
